@@ -1,0 +1,335 @@
+'use strict';
+/* Rotina do Bebê — fase 1 (dados salvos no próprio aparelho, em localStorage).
+   Toda leitura/escrita passa por Store, para trocar por sincronização na nuvem depois. */
+
+const KEY = 'rotina-bebe-v1';
+const TYPES = {
+  peito:     { label: 'Peito',     icon: '◐', color: 'var(--peito)' },
+  mamadeira: { label: 'Mamadeira', icon: '▮', color: 'var(--mamadeira)' },
+  sono:      { label: 'Sono',      icon: '☾', color: 'var(--sono)' },
+  fralda:    { label: 'Fralda',    icon: '◇', color: 'var(--fralda)' },
+  peso:      { label: 'Peso',      icon: '⚖', color: 'var(--peso)' },
+};
+const FRALDA = { xixi: 'Xixi', coco: 'Cocô', ambos: 'Xixi e cocô' };
+const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+
+const Store = {
+  load() {
+    try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.events) return s; } catch (e) {}
+    return { baby: { name: '', birth: '' }, events: [] };
+  },
+  save(s) { localStorage.setItem(KEY, JSON.stringify(s)); },
+};
+let S = Store.load();
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+/* commit: grava, detecta o que mudou (para a sincronização) e redesenha */
+let snap = snapshot();
+function snapshot() {
+  const m = new Map(S.events.map(e => [e.id, JSON.stringify(e)]));
+  m.set('__perfil', JSON.stringify(S.baby)); return m;
+}
+function commit() {
+  S.events.sort((a, b) => b.start - a.start);
+  S.pending = S.pending || [];
+  const now = snapshot(), pend = new Set(S.pending);
+  for (const [id, json] of now) if (snap.get(id) !== json) pend.add(id);
+  for (const id of snap.keys()) if (!now.has(id)) pend.add(id);
+  for (const e of S.events) if (pend.has(e.id) && !e.by && window.Sync && Sync.nome()) e.by = Sync.nome();
+  S.pending = [...pend]; snap = snapshot();
+  Store.save(S); render();
+  if (window.Sync) Sync.push();
+}
+
+/* ---------- utilidades de tempo ---------- */
+const pad = n => String(n).padStart(2, '0');
+const hhmm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const startOfDay = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const dur = ms => {
+  const m = Math.max(0, Math.round(ms / MIN));
+  return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + (m % 60 ? pad(m % 60) : '');
+};
+const clock = ms => { const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600);
+  return (h ? h + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); };
+const toLocalInput = t => { const d = new Date(t); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16); };
+const fromLocalInput = v => new Date(v).getTime();
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DOW = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+function ageText(birth) {
+  if (!birth) return '';
+  const b = new Date(birth + 'T00:00'), n = new Date();
+  let months = (n.getFullYear() - b.getFullYear()) * 12 + n.getMonth() - b.getMonth();
+  if (n.getDate() < b.getDate()) months--;
+  const ref = new Date(b); ref.setMonth(b.getMonth() + months);
+  const days = Math.floor((startOfDay(n) - ref.getTime()) / DAY);
+  if (months < 1) return days + (days === 1 ? ' dia' : ' dias');
+  return months + (months === 1 ? ' mês' : ' meses') + (days ? ' e ' + days + (days === 1 ? ' dia' : ' dias') : '');
+}
+
+/* ---------- cálculos ---------- */
+const isFeed = e => e.type === 'peito' || e.type === 'mamadeira';
+const active = () => S.events.filter(e => (e.type === 'peito' || e.type === 'sono') && !e.end);
+function overlap(e, a, b) { const end = e.end || Date.now(); return Math.max(0, Math.min(end, b) - Math.max(e.start, a)); }
+function dayStats(d0) {
+  const d1 = d0 + DAY, inDay = e => e.start >= d0 && e.start < d1;
+  return {
+    feeds: S.events.filter(e => isFeed(e) && inDay(e)).length,
+    ml: S.events.filter(e => e.type === 'mamadeira' && inDay(e)).reduce((s, e) => s + (+e.ml || 0), 0),
+    sleep: S.events.filter(e => e.type === 'sono').reduce((s, e) => s + overlap(e, d0, d1), 0),
+    diapers: S.events.filter(e => e.type === 'fralda' && inDay(e)),
+  };
+}
+function describe(e) {
+  switch (e.type) {
+    case 'peito': return 'Peito ' + (e.side === 'D' ? 'direito' : 'esquerdo');
+    case 'mamadeira': return 'Mamadeira' + (e.ml ? ' · ' + e.ml + ' ml' : '');
+    case 'sono': return e.end ? 'Dormiu' : 'Dormindo';
+    case 'fralda': return 'Fralda · ' + (FRALDA[e.kind] || '').toLowerCase();
+    case 'peso': return 'Peso · ' + String(e.kg).replace('.', ',') + ' kg';
+  }
+}
+
+/* ---------- telas ---------- */
+const $ = s => document.querySelector(s);
+function render() { renderHoje(); renderSemana(); renderBebe(); }
+
+function renderHoje() {
+  const now = Date.now(), today = dayStats(startOfDay(now));
+  const last = S.events.find(isFeed);
+  const name = S.baby.name || 'Bebê';
+  let h = `<div class="sub">${esc(name)}${S.baby.birth ? ' · ' + ageText(S.baby.birth) : ''}</div><h1>Hoje</h1>`;
+
+  for (const e of active()) {
+    h += `<div class="card timer"><div><div class="t" data-timer="${e.start}">${clock(now - e.start)}</div>
+      <div class="sub">${e.type === 'sono' ? 'dormindo' : 'mamando no ' + describe(e).toLowerCase()} · começou ${hhmm(e.start)}</div></div>
+      <button class="stopbtn" data-stop="${e.id}">Parar</button></div>`;
+  }
+  h += `<div class="card"><div class="sub">Última mamada</div>`;
+  if (last) {
+    const ago = now - last.start;
+    h += `<div class="big">${ago < MIN ? '0 min' : dur(ago)} <small>atrás</small></div>
+      <div class="sub">às ${hhmm(last.start)} · ${describe(last).toLowerCase()}${today.ml ? ' · ' + today.ml + ' ml de mamadeira hoje' : ''}</div>`;
+  } else h += `<div class="big">— </div><div class="sub">Nenhuma mamada registrada ainda</div>`;
+  const xixi = today.diapers.filter(d => d.kind !== 'coco').length, coco = today.diapers.filter(d => d.kind !== 'xixi').length;
+  h += `<div class="stats">
+    <div class="stat"><span><i class="dot" style="background:var(--peito)"></i>Mamadas</span><b>${today.feeds}</b></div>
+    <div class="stat"><span><i class="dot" style="background:var(--sono)"></i>Sono</span><b>${dur(today.sleep)}</b></div>
+    <div class="stat"><span><i class="dot" style="background:var(--fralda)"></i>Fraldas</span><b>${today.diapers.length}</b>
+      <span>${xixi} xixi · ${coco} cocô</span></div></div></div>`;
+
+  h += `<div class="quick">
+    ${qbtn('peito-E', 'peito', 'Peito E')}${qbtn('peito-D', 'peito', 'Peito D')}
+    ${qbtn('mamadeira', 'mamadeira', 'Mamadeira')}${qbtn('sono', 'sono', 'Sono')}${qbtn('fralda', 'fralda', 'Fralda')}</div>`;
+
+  const d0 = startOfDay(now);
+  const list = S.events.filter(e => e.start >= d0 || (!e.end && e.type === 'sono'));
+  h += `<h2>Linha do dia <span class="sub">${list.length}</span></h2>` + eventList(list, 'Toque num botão acima para registrar.');
+  const yest = S.events.filter(e => e.start >= d0 - DAY && e.start < d0);
+  if (yest.length) h += `<h2>Ontem</h2>` + eventList(yest);
+  $('#tab-hoje').innerHTML = h;
+}
+const qbtn = (act, type, label) =>
+  `<button class="qbtn" data-quick="${act}"><i style="background:${TYPES[type].color}">${TYPES[type].icon}</i>${label}</button>`;
+
+function eventList(list, emptyMsg = '') {
+  if (!list.length) return `<div class="card empty">${emptyMsg}</div>`;
+  return `<div class="card"><ul class="list">` + list.map(e => {
+    const t = TYPES[e.type];
+    const d = (e.type === 'peito' || e.type === 'sono') ? (e.end ? dur(e.end - e.start) : 'agora') : '';
+    return `<li data-edit="${e.id}"><span class="hr">${hhmm(e.start)}</span>
+      <span class="ic" style="background:${t.color}">${t.icon}</span>
+      <span class="lb">${esc(describe(e))}${(e.note || e.by) ? `<div class="sub">${esc([e.note, e.by && 'por ' + e.by].filter(Boolean).join(' · '))}</div>` : ''}</span>
+      <span class="du">${d}</span></li>`;
+  }).join('') + `</ul></div>`;
+}
+
+function chart(values, color, fmt) {
+  const max = Math.max(...values.map(v => v.v), 1);
+  return `<div class="chart">` + values.map(v =>
+    `<div class="bar"><em>${fmt(v.v)}</em><div style="height:${(v.v / max) * 82}%;background:${color}"></div><span>${v.l}</span></div>`
+  ).join('') + `</div>`;
+}
+function renderSemana() {
+  const t0 = startOfDay(Date.now()), days = [];
+  for (let i = 6; i >= 0; i--) { const d = t0 - i * DAY; days.push({ d, s: dayStats(d), l: DOW[new Date(d).getDay()] }); }
+  const full = days.slice(0, 6).filter(x => x.s.feeds || x.s.diapers.length || x.s.sleep); // dias completos com dados
+  const avg = f => full.length ? (full.reduce((a, x) => a + f(x.s), 0) / full.length) : 0;
+  const n1 = v => v.toFixed(1).replace('.', ',');
+  let h = `<div class="sub">Últimos 7 dias</div><h1>Semana</h1>`;
+  h += `<div class="card"><div class="sub">Mamadas por dia</div><div class="big">${n1(avg(s => s.feeds))} <small>em média</small></div>
+    ${chart(days.map(x => ({ v: x.s.feeds, l: x.l })), 'var(--peito)', v => v || '')}</div>`;
+  h += `<div class="card"><div class="sub">Sono por dia</div><div class="big">${n1(avg(s => s.sleep / HOUR))} <small>horas</small></div>
+    ${chart(days.map(x => ({ v: x.s.sleep / HOUR, l: x.l })), 'var(--sono)', v => v ? n1(v) : '')}</div>`;
+  h += `<div class="card"><div class="sub">Fraldas por dia</div><div class="big">${n1(avg(s => s.diapers.length))} <small>em média</small></div>
+    ${chart(days.map(x => ({ v: x.s.diapers.length, l: x.l })), 'var(--fralda)', v => v || '')}</div>`;
+  h += `<div class="card"><div class="sub">Mamadeira por dia</div>
+    ${chart(days.map(x => ({ v: x.s.ml, l: x.l })), 'var(--mamadeira)', v => v ? v : '')}<div class="note">em ml</div></div>`;
+  const pesos = S.events.filter(e => e.type === 'peso');
+  if (pesos.length) {
+    const [a, b] = pesos; const diff = b ? Math.round((a.kg - b.kg) * 1000) : 0;
+    h += `<div class="card"><div class="sub">Peso</div><div class="big">${String(a.kg).replace('.', ',')} <small>kg</small></div>
+      <div class="sub">${new Date(a.start).toLocaleDateString('pt-BR')}${b ? ` · ${diff >= 0 ? '+' : ''}${diff} g desde ${new Date(b.start).toLocaleDateString('pt-BR')}` : ''}</div></div>`;
+  }
+  h += `<div class="note">A média considera só os 6 dias anteriores com registros (hoje ainda não terminou).</div>`;
+  $('#tab-semana').innerHTML = h;
+}
+
+const SIGNS = [
+  'Febre de 37,8 °C ou mais (axilar) em bebê com menos de 3 meses: procurar atendimento na hora.',
+  'Respiração difícil, rápida, com gemido ou com as costelas afundando.',
+  'Muito sonolento, mole ou difícil de acordar; ou choro que não para de jeito nenhum.',
+  'Recusa várias mamadas seguidas.',
+  'Menos fraldas molhadas que o normal (após a 1ª semana, menos de ~6 por dia), boca seca ou moleira afundada.',
+  'Vômitos em jato ou repetidos, vômito verde, ou sangue nas fezes.',
+  'Pele ou olhos amarelados, lábios arroxeados, ou manchas na pele que não somem ao apertar.',
+  'Convulsão ou qualquer coisa que pareça grave: ligue para o SAMU (192).',
+];
+function renderBebe() {
+  let h = `<div class="sub">Seu bebê, seus dados</div><h1>${esc(S.baby.name) || 'Bebê'}</h1>`;
+  h += `<div class="card"><label>Nome</label><input id="b-name" value="${esc(S.baby.name)}" placeholder="Nome do bebê">
+    <label>Nascimento</label><input id="b-birth" type="date" value="${esc(S.baby.birth)}">
+    ${S.baby.birth ? `<div class="sub" style="margin-top:8px">${ageText(S.baby.birth)}</div>` : ''}
+    <button class="btn" id="b-save">Salvar</button></div>`;
+  h += `<div class="card"><div class="sub">Peso</div><div class="row" style="align-items:end">
+    <div><label>Peso (kg)</label><input id="p-kg" type="number" inputmode="decimal" step="0.01" placeholder="6,14"></div>
+    <div><label>Data</label><input id="p-date" type="date" value="${toLocalInput(Date.now()).slice(0, 10)}"></div></div>
+    <button class="btn sec" id="p-add">Registrar peso</button></div>`;
+  h += `<h2>Sinais para falar com o pediatra</h2><div class="card"><ul class="signs">` +
+    SIGNS.map(s => `<li>${s}</li>`).join('') +
+    `</ul><div class="note">Lista de orientação geral, baseada em recomendações da Sociedade Brasileira de Pediatria e da American Academy of Pediatrics. Não substitui o pediatra: na dúvida, ligue para ele.</div></div>`;
+  h += `<h2>Sincronização</h2><div class="card" id="sync-box">${window.Sync ? Sync.statusHTML() : ''}</div>`;
+  h += `<h2>Backup</h2><div class="card"><div class="note">Uma cópia em arquivo, por segurança. Exporte de vez em quando.</div>
+    <button class="btn sec" id="x-csv">Exportar planilha (CSV)</button>
+    <button class="btn sec" id="x-json">Exportar backup</button>
+    <button class="btn sec" id="x-import">Restaurar backup</button>
+    <input type="file" id="x-file" accept="application/json,.json" class="hidden"></div>`;
+  $('#tab-bebe').innerHTML = h;
+}
+
+/* ---------- ações ---------- */
+function quick(act) {
+  const now = Date.now();
+  if (act.startsWith('peito')) {
+    const side = act.slice(-1);
+    active().filter(e => e.type === 'peito').forEach(e => e.end = now); // troca de peito encerra o anterior
+    S.events.push({ id: uid(), type: 'peito', side, start: now, end: null });
+    return commit();
+  }
+  if (act === 'sono') {
+    const cur = active().find(e => e.type === 'sono');
+    if (cur) { cur.end = now; toast('Acordou · dormiu ' + dur(now - cur.start)); }
+    else S.events.push({ id: uid(), type: 'sono', start: now, end: null });
+    return commit();
+  }
+  if (act === 'fralda') return openSheet(`<h3>Fralda</h3>` + Object.entries(FRALDA).map(([k, v]) =>
+    `<button class="opt" data-fralda="${k}"><span class="ic">◇</span>${v}<span class="sub" style="margin-left:auto">agora, ${hhmm(now)}</span></button>`).join(''));
+  if (act === 'mamadeira') return editSheet({ type: 'mamadeira', start: now, ml: lastMl() }, true);
+}
+const lastMl = () => (S.events.find(e => e.type === 'mamadeira') || {}).ml || 120;
+
+function editSheet(e, isNew) {
+  const t = e.type;
+  let h = `<h3>${isNew ? 'Novo registro' : 'Editar'} · ${TYPES[t].label}</h3>`;
+  if (t === 'peito') h += `<label>Lado</label><div class="chips">${['E', 'D'].map(s =>
+    `<button class="chip ${(e.side || 'E') === s ? 'on' : ''}" data-chip="side" data-v="${s}">${s === 'E' ? 'Esquerdo' : 'Direito'}</button>`).join('')}</div>`;
+  if (t === 'fralda') h += `<label>Tipo</label><div class="chips">${Object.entries(FRALDA).map(([k, v]) =>
+    `<button class="chip ${(e.kind || 'xixi') === k ? 'on' : ''}" data-chip="kind" data-v="${k}">${v}</button>`).join('')}</div>`;
+  h += `<label>${t === 'peso' ? 'Data' : 'Início'}</label><input id="f-start" type="datetime-local" value="${toLocalInput(e.start)}">`;
+  if (t === 'peito' || t === 'sono') h += `<label>Duração (min)</label><input id="f-dur" type="number" inputmode="numeric" min="0"
+    value="${e.end ? Math.round((e.end - e.start) / MIN) : ''}" placeholder="${e.end || isNew ? '' : 'em andamento'}">`;
+  if (t === 'mamadeira') h += `<label>Quantidade (ml)</label><input id="f-ml" type="number" inputmode="numeric" min="0" step="5" value="${e.ml || ''}">`;
+  if (t === 'peso') h += `<label>Peso (kg)</label><input id="f-kg" type="number" inputmode="decimal" step="0.01" value="${e.kg || ''}">`;
+  h += `<label>Observação</label><input id="f-note" value="${esc(e.note)}" placeholder="opcional">`;
+  h += `<button class="btn" id="f-save">Salvar</button>`;
+  if (!isNew) h += `<button class="btn del" id="f-del">Apagar registro</button>`;
+  openSheet(h);
+  const sh = $('#sheet'), draft = { ...e };
+  sh.querySelectorAll('[data-chip]').forEach(b => b.onclick = () => {
+    sh.querySelectorAll(`[data-chip="${b.dataset.chip}"]`).forEach(x => x.classList.remove('on'));
+    b.classList.add('on'); draft[b.dataset.chip] = b.dataset.v;
+  });
+  $('#f-save').onclick = () => {
+    const start = fromLocalInput($('#f-start').value);
+    if (!start) return toast('Informe a hora');
+    draft.start = start; draft.note = $('#f-note').value.trim();
+    if (t === 'peito') draft.side = draft.side || 'E';
+    if (t === 'fralda') draft.kind = draft.kind || 'xixi';
+    if ($('#f-dur')) { const m = $('#f-dur').value; draft.end = m === '' ? (isNew ? start : null) : start + (+m) * MIN; }
+    if ($('#f-ml')) draft.ml = +$('#f-ml').value || 0;
+    if ($('#f-kg')) { draft.kg = parseFloat(String($('#f-kg').value).replace(',', '.')); if (!draft.kg) return toast('Informe o peso'); }
+    if (isNew) S.events.push({ ...draft, id: uid() }); else Object.assign(S.events.find(x => x.id === e.id), draft);
+    closeSheet(); commit(); toast('Salvo');
+  };
+  if (!isNew) $('#f-del').onclick = () => {
+    if (!confirm('Apagar este registro?')) return;
+    S.events = S.events.filter(x => x.id !== e.id); closeSheet(); commit(); toast('Apagado');
+  };
+}
+
+function openSheet(html) { $('#sheet').innerHTML = html; $('#sheet').classList.remove('hidden'); $('#sheet-bg').classList.remove('hidden'); }
+function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheet-bg').classList.add('hidden'); }
+let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.remove('hidden');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), 2200); }
+
+function download(name, text, type) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function exportCSV() {
+  const rows = [['data', 'inicio', 'fim', 'tipo', 'detalhe', 'duracao_min', 'ml', 'kg', 'observacao']];
+  [...S.events].reverse().forEach(e => rows.push([
+    new Date(e.start).toLocaleDateString('pt-BR'), hhmm(e.start), e.end ? hhmm(e.end) : '', TYPES[e.type].label,
+    e.type === 'peito' ? (e.side === 'D' ? 'direito' : 'esquerdo') : e.type === 'fralda' ? FRALDA[e.kind] : '',
+    e.end ? Math.round((e.end - e.start) / MIN) : '', e.ml || '', e.kg ? String(e.kg).replace('.', ',') : '', e.note || '']));
+  download('rotina-bebe.csv', '﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n'), 'text/csv');
+}
+
+/* ---------- eventos ---------- */
+document.addEventListener('click', ev => {
+  const el = ev.target.closest('button, li[data-edit]'); if (!el) return;
+  if (el.dataset.tab) {
+    document.querySelectorAll('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b === el));
+    document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + el.dataset.tab));
+    window.scrollTo(0, 0); return;
+  }
+  if (el.id === 'fab') return openSheet(`<h3>Adicionar registro</h3>` + Object.entries(TYPES).map(([k, t]) =>
+    `<button class="opt" data-new="${k}"><span class="ic" style="background:${t.color};color:#1a1724">${t.icon}</span>${t.label}</button>`).join('') +
+    `<div class="note">Use para registrar algo que já aconteceu, com a hora certa.</div>`);
+  if (el.dataset.new) return editSheet({ type: el.dataset.new, start: Date.now(), ml: lastMl() }, true);
+  if (el.dataset.quick) return quick(el.dataset.quick);
+  if (el.dataset.stop) { const e = S.events.find(x => x.id === el.dataset.stop); e.end = Date.now();
+    toast((e.type === 'sono' ? 'Dormiu ' : 'Mamou ') + dur(e.end - e.start)); return commit(); }
+  if (el.dataset.fralda) { S.events.push({ id: uid(), type: 'fralda', kind: el.dataset.fralda, start: Date.now() });
+    closeSheet(); commit(); return toast('Fralda registrada'); }
+  if (el.dataset.edit) return editSheet(S.events.find(x => x.id === el.dataset.edit), false);
+  if (el.id === 'b-save') { S.baby.name = $('#b-name').value.trim(); S.baby.birth = $('#b-birth').value; commit(); return toast('Salvo'); }
+  if (el.id === 'p-add') { const kg = parseFloat(String($('#p-kg').value).replace(',', '.'));
+    if (!kg) return toast('Informe o peso');
+    S.events.push({ id: uid(), type: 'peso', kg, start: new Date($('#p-date').value + 'T12:00').getTime() });
+    commit(); return toast('Peso registrado'); }
+  if (el.id === 'x-csv') return exportCSV();
+  if (el.id === 'x-json') return download('rotina-bebe-backup.json', JSON.stringify(S, null, 1), 'application/json');
+  if (el.id === 'x-import') return $('#x-file').click();
+});
+$('#sheet-bg').onclick = closeSheet;
+document.addEventListener('change', async ev => {
+  if (ev.target.id !== 'x-file' || !ev.target.files[0]) return;
+  try {
+    const data = JSON.parse(await ev.target.files[0].text());
+    if (!Array.isArray(data.events)) throw new Error();
+    if (!confirm(`Substituir os dados atuais por este backup (${data.events.length} registros)?`)) return;
+    S = { baby: data.baby || { name: '', birth: '' }, events: data.events }; commit(); toast('Backup restaurado');
+  } catch (e) { toast('Arquivo de backup inválido'); }
+});
+
+setInterval(() => {
+  const timers = document.querySelectorAll('[data-timer]');
+  timers.forEach(t => t.textContent = clock(Date.now() - +t.dataset.timer));
+}, 1000);
+setInterval(() => { if ($('#sheet').classList.contains('hidden')) render(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#sheet').classList.contains('hidden')) render(); });
+
+window.App = { get S() { return S; }, set S(v) { S = v; }, commit, render, toast, openSheet, closeSheet, resetSnap: () => { snap = snapshot(); }, esc, hhmm };
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+render();
