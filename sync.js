@@ -119,7 +119,8 @@
     }
   });
 
-  if (!enabled) return;
+  if (!enabled) { App.render(); return; }
+  App.render();
   db = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
   let channel = null;
   db.auth.onAuthStateChange((evt, session) => {
