@@ -74,7 +74,7 @@ function overlap(e, a, b) { const end = e.end || Date.now(); return Math.max(0, 
 function dayStats(d0) {
   const d1 = d0 + DAY, inDay = e => e.start >= d0 && e.start < d1;
   return {
-    feeds: S.events.filter(e => isFeed(e) && inDay(e)).length,
+    feeds: feedSessions(d0 - SESSION_GAP).filter(x => x.start >= d0 && x.start < d1).length, // troca de peito = 1 mamada
     ml: S.events.filter(e => e.type === 'mamadeira' && inDay(e)).reduce((s, e) => s + (+e.ml || 0), 0),
     sleep: S.events.filter(e => e.type === 'sono').reduce((s, e) => s + overlap(e, d0, d1), 0),
     diapers: S.events.filter(e => e.type === 'fralda' && inDay(e)),
@@ -109,8 +109,8 @@ function feedSessions(since) {
   const out = [];
   for (const e of feeds) {
     const cur = out[out.length - 1], end = Math.max(e.end || e.start, e.start);
-    if (cur && e.start - cur.end <= SESSION_GAP) cur.end = Math.max(cur.end, end);
-    else out.push({ start: e.start, end });
+    if (cur && e.start - cur.end <= SESSION_GAP) { cur.end = Math.max(cur.end, end); cur.items.push(e); }
+    else out.push({ start: e.start, end, items: [e] });
   }
   return out;
 }
@@ -143,7 +143,7 @@ function learnCard(L) {
   let h = `<div class="card learn"><div class="sub">O que o app aprendeu sobre ${nome}</div>`;
   if (L.horasDeDados < 24) h += `<div class="note" style="margin-top:6px">Ainda aprendendo: com 24 h de registros os padrões começam a aparecer aqui.</div>`;
   h += `<div class="lgrid">
-    <div><span>Intervalo entre mamadas</span><b>${L.feedGap ? '~' + dur(L.feedGap.med) : '—'}</b>
+    <div><span>Intervalo entre mamadas (início a início)</span><b>${L.feedGap ? '~' + dur(L.feedGap.med) : '—'}</b>
       <em>${L.feedGap ? 'normalmente de ' + dur(L.feedGap.lo) + ' a ' + dur(L.feedGap.hi) : 'precisa de 4 mamadas'}</em></div>
     <div><span>Mamadas em 24 h</span><b>${L.feeds24}</b><em>últimas 24 horas</em></div>
     <div><span>Sono em 24 h</span><b>${dur(L.sleep24)}</b><em>maior bloco: ${dur(L.longest24)}</em></div>
@@ -190,11 +190,20 @@ function renderHoje() {
       <button class="stopbtn" data-stop="${e.id}">Parar</button></div>`;
   }
   h += `<div class="card"><div class="sub">Última mamada</div>`;
-  if (last) {
-    const ago = now - last.start;
+  // "Última mamada" conta a partir do FIM da última mamada terminada
+  // (troca de peito / complemento com mamadeira em até 20 min = a mesma mamada).
+  const feeding = active().some(e => e.type === 'peito');
+  const done = feedSessions(last ? last.start - 2 * DAY : now).filter(x => x.items.every(e => e.end || e.type === 'mamadeira'));
+  const ls = done[done.length - 1];
+  if (feeding) {
+    h += `<div class="big">agora <small>mamando</small></div>
+      ${ls ? `<div class="sub">a anterior terminou às ${hhmm(ls.end)}</div>` : ''}`;
+  } else if (ls) {
+    const ago = now - ls.end, lados = [...new Set(ls.items.map(e => describe(e).toLowerCase()))].join(' + ');
     h += `<div class="big">${ago < MIN ? '0 min' : dur(ago)} <small>atrás</small></div>
-      <div class="sub">às ${hhmm(last.start)} · ${describe(last).toLowerCase()}${today.ml ? ' · ' + today.ml + ' ml de mamadeira hoje' : ''}</div>
-      ${L.feedGap ? `<div class="sub">costuma mamar a cada ~${dur(L.feedGap.med)} (últimos 3 dias)</div>` : ''}`;
+      <div class="sub">terminou às ${hhmm(ls.end)} · ${ls.end > ls.start ? `de ${hhmm(ls.start)} a ${hhmm(ls.end)} (${dur(ls.end - ls.start)})` : `às ${hhmm(ls.start)}`}</div>
+      <div class="sub">${esc(lados)}${today.ml ? ' · ' + today.ml + ' ml de mamadeira hoje' : ''}</div>
+      ${L.feedGap ? `<div class="sub">costuma mamar a cada ~${dur(L.feedGap.med)}, contando de início a início (últimos 3 dias)</div>` : ''}`;
   } else h += `<div class="big">— </div><div class="sub">Nenhuma mamada registrada ainda</div>`;
   const xixi = today.diapers.filter(d => d.kind !== 'coco').length, coco = today.diapers.filter(d => d.kind !== 'xixi').length;
   h += `<div class="stats">
