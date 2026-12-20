@@ -5,7 +5,8 @@
    Conflito: quem tem alteração local ainda não enviada vence; o resto segue o servidor. */
 (function () {
   const cfg = window.APP_CONFIG || {};
-  const enabled = !!(cfg.supabaseUrl && cfg.supabaseKey && window.supabase);
+  const configured = !!(cfg.supabaseUrl && cfg.supabaseKey);
+  let enabled = false, libTries = 0, libLoading = false;
   const LS = 'rotina-bebe-sync';
   const meta = JSON.parse(localStorage.getItem(LS) || '{}'); // { cursor, lastOk }
   const saveMeta = () => localStorage.setItem(LS, JSON.stringify(meta));
@@ -15,7 +16,9 @@
     nome: () => user && (user.user_metadata?.nome || user.email.split('@')[0]),
     statusHTML() {
       const E = App.esc;
-      if (!enabled) return `<div class="note">Sincronização desligada (falta configurar o Supabase em config.js). Os dados ficam só neste aparelho.</div>`;
+      if (!configured) return `<div class="note">Sincronização desligada (falta configurar o Supabase em config.js). Os dados ficam só neste aparelho.</div>`;
+      if (!enabled) return `<div class="note">${libLoading ? 'Carregando a sincronização…' : '⚠ Não consegui carregar a sincronização (internet fraca ao abrir o app). Seus registros estão salvos neste aparelho e serão enviados quando conectar.'}</div>
+        <button class="btn sec" data-sync="retry">Tentar de novo</button>`;
       if (!user) return `<div class="note">Você não entrou na sua conta.</div><button class="btn" data-sync="login">Entrar</button>`;
       const pend = (App.S.pending || []).length;
       return `<div>Conectado como <b>${E(Sync.nome())}</b> <span class="sub">(${E(user.email)})</span></div>
@@ -94,6 +97,7 @@
   document.addEventListener('click', async ev => {
     const b = ev.target.closest('[data-sync]'); if (!b) return;
     const a = b.dataset.sync;
+    if (a === 'retry') return loadLib(true);
     if (a === 'login') return loginSheet();
     if (a === 'local') return App.closeSheet();
     if (a === 'now') return run();
@@ -119,8 +123,29 @@
     }
   });
 
-  if (!enabled) { App.render(); return; }
   App.render();
+  if (!configured) return;
+
+  // A biblioteca do Supabase (vendor/) pode falhar ao carregar com internet fraca.
+  // Em vez de desligar a sincronização de vez, tenta de novo sozinho.
+  function loadLib(manual) {
+    if (enabled || libLoading) return;
+    if (window.supabase) return start();
+    libLoading = true; libTries++; refreshBox();
+    const s = document.createElement('script');
+    s.src = 'vendor/supabase-2.120.0.js?t=' + Date.now();
+    s.onload = () => { libLoading = false; if (window.supabase) start(); else refreshBox(); };
+    s.onerror = () => { libLoading = false; s.remove(); refreshBox(); if (manual) App.toast('Sem conexão. Tento de novo quando a internet voltar.'); };
+    document.head.appendChild(s);
+  }
+  window.addEventListener('online', () => loadLib());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadLib(); });
+  setInterval(() => loadLib(), 30000);
+  loadLib();
+
+  function start() {
+  if (enabled) return;
+  enabled = true;
   db = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
   let channel = null;
   db.auth.onAuthStateChange((evt, session) => {
@@ -138,4 +163,6 @@
   window.addEventListener('online', run);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && user) run(); });
   setInterval(() => { if (user && !document.hidden) run(); }, 60000);
+  refreshBox();
+  }
 })();
