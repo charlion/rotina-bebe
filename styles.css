@@ -69,3 +69,22 @@ input, select, textarea { width: 100%; background: var(--card2); color: var(--te
 .toast { position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); background: var(--text);
   color: var(--bg); padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 20; }
 a { color: var(--accent); }
+
+/* aprendizado */
+.lgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 10px; margin-top: 12px; }
+.lgrid span { display: block; color: var(--muted); font-size: 13px; }
+.lgrid b { display: block; font-size: 24px; margin: 2px 0; }
+.lgrid em { font-style: normal; color: var(--muted); font-size: 12px; }
+
+/* modo noturno: preto, âmbar, pouco brilho e pouca luz azul */
+html.noite {
+  --bg: #000; --card: #120c08; --card2: #1d140d; --text: #e8b98a; --muted: #8c6b50;
+  --peito: #b8735a; --mamadeira: #b8904a; --sono: #8a6f8f; --fralda: #6f8a86; --peso: #7a8a5f;
+  --accent: #c98a52; --danger: #d9705a;
+}
+html.noite { color-scheme: dark; }
+html.noite .tabbar { background: #000000ee; border-top-color: #ffffff0a; }
+html.noite .timer { border-color: #ffffff10; }
+html.noite .qbtn { padding: 16px 2px 12px; font-size: 13px; }
+html.noite .qbtn i { width: 48px; height: 48px; }
+html.noite img { filter: brightness(.7); }

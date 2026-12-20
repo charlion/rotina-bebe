@@ -90,15 +90,99 @@ function describe(e) {
   }
 }
 
+/* ---------- aprendizado: padrões tirados dos próprios registros ----------
+   Tudo é calculado aqui no aparelho a partir dos registros (que vêm do Supabase).
+   Recém-nascido ainda não tem ritmo dia/noite: por isso mostramos padrões do que
+   já aconteceu e só liberamos a previsão de soneca com idade e dados suficientes. */
+const LEARN_WINDOW = 3 * DAY;          // olha os últimos 3 dias (o recém-nascido muda rápido)
+const SESSION_GAP = 20 * MIN;          // trocar de peito ou completar com mamadeira = mesma mamada
+const PREVISAO_IDADE_DIAS = 42;        // ~6 semanas
+const PREVISAO_DIAS_SONO = 7;          // dias com sono registrado nos últimos 14
+function quantile(sorted, q) {
+  if (!sorted.length) return 0;
+  const i = (sorted.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+}
+/* Junta registros de peito/mamadeira próximos numa "mamada" só (início da primeira). */
+function feedSessions(since) {
+  const feeds = S.events.filter(e => isFeed(e) && e.start >= since).sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const e of feeds) {
+    const cur = out[out.length - 1], end = Math.max(e.end || e.start, e.start);
+    if (cur && e.start - cur.end <= SESSION_GAP) cur.end = Math.max(cur.end, end);
+    else out.push({ start: e.start, end });
+  }
+  return out;
+}
+function babyAgeDays() {
+  if (!S.baby.birth) return null;
+  return Math.floor((startOfDay(Date.now()) - new Date(S.baby.birth + 'T00:00').getTime()) / DAY);
+}
+function learn() {
+  const now = Date.now(), since = now - LEARN_WINDOW;
+  const sess = feedSessions(since - SESSION_GAP).filter(x => x.start >= since);
+  const gaps = [];
+  for (let i = 1; i < sess.length; i++) gaps.push(sess[i].start - sess[i - 1].start);
+  gaps.sort((a, b) => a - b);
+  const sleeps = S.events.filter(e => e.type === 'sono' && e.end && e.start >= since).map(e => e.end - e.start).sort((a, b) => a - b);
+  const day = now - DAY;
+  const sleep24 = S.events.filter(e => e.type === 'sono').reduce((s, e) => s + overlap(e, day, now), 0);
+  const longest24 = Math.max(0, ...S.events.filter(e => e.type === 'sono' && (e.end || now) > day).map(e => (e.end || now) - Math.max(e.start, day)));
+  const feeds24 = feedSessions(day - SESSION_GAP).filter(x => x.start >= day).length;
+  const diasSono = new Set(S.events.filter(e => e.type === 'sono' && e.start >= now - 14 * DAY).map(e => startOfDay(e.start))).size;
+  const first = S.events.length ? Math.min(...S.events.map(e => e.start)) : now;
+  return {
+    feedGap: gaps.length >= 3 ? { med: quantile(gaps, .5), lo: quantile(gaps, .25), hi: quantile(gaps, .75), n: gaps.length } : null,
+    sleepBlock: sleeps.length >= 3 ? { med: quantile(sleeps, .5), n: sleeps.length } : null,
+    sleep24, longest24, feeds24, diasSono,
+    horasDeDados: (now - first) / HOUR, idade: babyAgeDays(),
+  };
+}
+function learnCard(L) {
+  const nome = esc(S.baby.name || 'bebê');
+  let h = `<div class="card learn"><div class="sub">O que o app aprendeu sobre ${nome}</div>`;
+  if (L.horasDeDados < 24) h += `<div class="note" style="margin-top:6px">Ainda aprendendo: com 24 h de registros os padrões começam a aparecer aqui.</div>`;
+  h += `<div class="lgrid">
+    <div><span>Intervalo entre mamadas</span><b>${L.feedGap ? '~' + dur(L.feedGap.med) : '—'}</b>
+      <em>${L.feedGap ? 'normalmente de ' + dur(L.feedGap.lo) + ' a ' + dur(L.feedGap.hi) : 'precisa de 4 mamadas'}</em></div>
+    <div><span>Mamadas em 24 h</span><b>${L.feeds24}</b><em>últimas 24 horas</em></div>
+    <div><span>Sono em 24 h</span><b>${dur(L.sleep24)}</b><em>maior bloco: ${dur(L.longest24)}</em></div>
+    <div><span>Bloco de sono típico</span><b>${L.sleepBlock ? dur(L.sleepBlock.med) : '—'}</b>
+      <em>${L.sleepBlock ? 'mediana de ' + L.sleepBlock.n + ' sonos' : 'precisa de 3 sonos'}</em></div></div>`;
+  // previsão de soneca: só quando fizer sentido
+  const faltaIdade = L.idade == null ? null : Math.max(0, PREVISAO_IDADE_DIAS - L.idade);
+  const faltaDias = Math.max(0, PREVISAO_DIAS_SONO - L.diasSono);
+  h += `<div class="note" style="margin-top:10px">`;
+  if (L.idade == null) h += `Coloque a data de nascimento na aba Bebê para o app saber a idade. `;
+  else if (faltaIdade || faltaDias) h += `Previsão de soneca: liberada com ~6 semanas de vida e 7 dias de sono registrados` +
+    ` (faltam ${[faltaIdade ? faltaIdade + ' dias de idade' : '', faltaDias ? faltaDias + ' dias de registro' : ''].filter(Boolean).join(' e ')}). ` +
+    `Antes disso o sono do recém-nascido ainda não tem ritmo dia/noite e é guiado pela fome. `;
+  h += `Calculado só com o que foi registrado nos últimos 3 dias; mamadas com menos de 20 min de diferença contam como uma.</div>`;
+  if (L.idade != null && L.idade < 30) h += `<div class="note">Referência: recém-nascidos costumam mamar 8 a 12 vezes em 24 h, em livre demanda. Siga a orientação do pediatra, não o relógio.</div>`;
+  return h + `</div>`;
+}
+
+/* ---------- modo noturno (preferência de cada aparelho, não sincroniza) ---------- */
+const NIGHT_KEY = 'rotina-bebe-noite';
+const nightPref = () => localStorage.getItem(NIGHT_KEY) || 'auto';
+const isNight = () => { const p = nightPref(), h = new Date().getHours();
+  return p === 'on' || (p === 'auto' && (h >= 19 || h < 7)); };
+function applyNight() {
+  const on = isNight();
+  document.documentElement.classList.toggle('noite', on);
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = on ? '#000000' : '#14121c';
+}
+
 /* ---------- telas ---------- */
 const $ = s => document.querySelector(s);
-function render() { renderHoje(); renderSemana(); renderBebe(); }
+function render() { applyNight(); renderHoje(); renderSemana(); renderBebe(); }
 
 function renderHoje() {
   const now = Date.now(), today = dayStats(startOfDay(now));
   const last = S.events.find(isFeed);
   const name = S.baby.name || 'Bebê';
-  let h = `<div class="sub">${esc(name)}${S.baby.birth ? ' · ' + ageText(S.baby.birth) : ''}</div><h1>Hoje</h1>`;
+  let h = `<div class="sub">${esc(name)}${S.baby.birth ? ' · ' + ageText(S.baby.birth) : ''}</div><h1>${isNight() ? 'Esta noite' : 'Hoje'}</h1>`;
+  const L = learn();
 
   for (const e of active()) {
     h += `<div class="card timer"><div><div class="t" data-timer="${e.start}">${clock(now - e.start)}</div>
@@ -109,7 +193,8 @@ function renderHoje() {
   if (last) {
     const ago = now - last.start;
     h += `<div class="big">${ago < MIN ? '0 min' : dur(ago)} <small>atrás</small></div>
-      <div class="sub">às ${hhmm(last.start)} · ${describe(last).toLowerCase()}${today.ml ? ' · ' + today.ml + ' ml de mamadeira hoje' : ''}</div>`;
+      <div class="sub">às ${hhmm(last.start)} · ${describe(last).toLowerCase()}${today.ml ? ' · ' + today.ml + ' ml de mamadeira hoje' : ''}</div>
+      ${L.feedGap ? `<div class="sub">costuma mamar a cada ~${dur(L.feedGap.med)} (últimos 3 dias)</div>` : ''}`;
   } else h += `<div class="big">— </div><div class="sub">Nenhuma mamada registrada ainda</div>`;
   const xixi = today.diapers.filter(d => d.kind !== 'coco').length, coco = today.diapers.filter(d => d.kind !== 'xixi').length;
   h += `<div class="stats">
@@ -121,6 +206,7 @@ function renderHoje() {
   h += `<div class="quick">
     ${qbtn('peito-E', 'peito', 'Peito E')}${qbtn('peito-D', 'peito', 'Peito D')}
     ${qbtn('mamadeira', 'mamadeira', 'Mamadeira')}${qbtn('sono', 'sono', 'Sono')}${qbtn('fralda', 'fralda', 'Fralda')}</div>`;
+  h += learnCard(L);
 
   const d0 = startOfDay(now);
   const list = S.events.filter(e => e.start >= d0 || (!e.end && e.type === 'sono'));
@@ -198,6 +284,10 @@ function renderBebe() {
   h += `<h2>Sinais para falar com o pediatra</h2><div class="card"><ul class="signs">` +
     SIGNS.map(s => `<li>${s}</li>`).join('') +
     `</ul><div class="note">Lista de orientação geral, baseada em recomendações da Sociedade Brasileira de Pediatria e da American Academy of Pediatrics. Não substitui o pediatra: na dúvida, ligue para ele.</div></div>`;
+  const np = nightPref();
+  h += `<h2>Modo noturno</h2><div class="card"><div class="chips">${[['auto', 'Automático (19h–7h)'], ['on', 'Sempre'], ['off', 'Desligado']].map(([k, v]) =>
+    `<button class="chip ${np === k ? 'on' : ''}" data-night="${k}">${v}</button>`).join('')}</div>
+    <div class="note" style="margin-top:10px">Tela preta com letras âmbar e pouco brilho, para as mamadas da madrugada sem acordar ninguém. Vale só para este aparelho.</div></div>`;
   h += `<h2>Sincronização</h2><div class="card" id="sync-box">${window.Sync ? Sync.statusHTML() : ''}</div>`;
   h += `<h2>Backup</h2><div class="card"><div class="note">Uma cópia em arquivo, por segurança. Exporte de vez em quando.</div>
     <button class="btn sec" id="x-csv">Exportar planilha (CSV)</button>
@@ -308,6 +398,7 @@ document.addEventListener('click', ev => {
     if (!kg) return toast('Informe o peso');
     S.events.push({ id: uid(), type: 'peso', kg, start: new Date($('#p-date').value + 'T12:00').getTime() });
     commit(); return toast('Peso registrado'); }
+  if (el.dataset.night) { localStorage.setItem(NIGHT_KEY, el.dataset.night); render(); return toast('Modo noturno: ' + el.textContent); }
   if (el.id === 'x-csv') return exportCSV();
   if (el.id === 'x-json') return download('rotina-bebe-backup.json', JSON.stringify(S, null, 1), 'application/json');
   if (el.id === 'x-import') return $('#x-file').click();
