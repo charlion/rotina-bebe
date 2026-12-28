@@ -74,7 +74,8 @@ function overlap(e, a, b) { const end = e.end || Date.now(); return Math.max(0, 
 function dayStats(d0) {
   const d1 = d0 + DAY, inDay = e => e.start >= d0 && e.start < d1;
   return {
-    feeds: feedSessions(d0 - SESSION_GAP).filter(x => x.start >= d0 && x.start < d1).length, // troca de peito = 1 mamada
+    feeds: feedSessions(d0 - DAY).filter(x => x.start >= d0 && x.start < d1).length, // troca de peito = 1 mamada
+    feedRecs: S.events.filter(e => isFeed(e) && inDay(e)).length, // registros, antes de juntar
     ml: S.events.filter(e => e.type === 'mamadeira' && inDay(e)).reduce((s, e) => s + (+e.ml || 0), 0),
     sleep: S.events.filter(e => e.type === 'sono').reduce((s, e) => s + overlap(e, d0, d1), 0),
     diapers: S.events.filter(e => e.type === 'fralda' && inDay(e)),
@@ -96,6 +97,7 @@ function describe(e) {
    já aconteceu e só liberamos a previsão de soneca com idade e dados suficientes. */
 const LEARN_WINDOW = 3 * DAY;          // olha os últimos 3 dias (o recém-nascido muda rápido)
 const SESSION_GAP = 20 * MIN;          // trocar de peito ou completar com mamadeira = mesma mamada
+const LONG_FEED = 60 * MIN;            // mais que isso: provável "Parar" esquecido; também limita o agrupamento
 const PREVISAO_IDADE_DIAS = 42;        // ~6 semanas
 const PREVISAO_DIAS_SONO = 7;          // dias com sono registrado nos últimos 14
 function quantile(sorted, q) {
@@ -103,13 +105,16 @@ function quantile(sorted, q) {
   const i = (sorted.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i);
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
 }
-/* Junta registros de peito/mamadeira próximos numa "mamada" só (início da primeira). */
+const isLongFeed = e => e.type === 'peito' && (e.end || Date.now()) - e.start > LONG_FEED;
+/* Junta registros de peito/mamadeira próximos numa "mamada" só (início da primeira).
+   Só junta o que começa até LONG_FEED depois do início dela: sem esse limite, um registro
+   com "Parar" esquecido (ou uma sequência de mamadas curtas) engolia as mamadas seguintes. */
 function feedSessions(since) {
   const feeds = S.events.filter(e => isFeed(e) && e.start >= since).sort((a, b) => a.start - b.start);
   const out = [];
   for (const e of feeds) {
     const cur = out[out.length - 1], end = Math.max(e.end || e.start, e.start);
-    if (cur && e.start - cur.end <= SESSION_GAP) { cur.end = Math.max(cur.end, end); cur.items.push(e); }
+    if (cur && e.start - cur.end <= SESSION_GAP && e.start - cur.start <= LONG_FEED) { cur.end = Math.max(cur.end, end); cur.items.push(e); }
     else out.push({ start: e.start, end, items: [e] });
   }
   return out;
@@ -120,7 +125,7 @@ function babyAgeDays() {
 }
 function learn() {
   const now = Date.now(), since = now - LEARN_WINDOW;
-  const sess = feedSessions(since - SESSION_GAP).filter(x => x.start >= since);
+  const sess = feedSessions(since - DAY).filter(x => x.start >= since);
   const gaps = [];
   for (let i = 1; i < sess.length; i++) gaps.push(sess[i].start - sess[i - 1].start);
   gaps.sort((a, b) => a - b);
@@ -128,7 +133,7 @@ function learn() {
   const day = now - DAY;
   const sleep24 = S.events.filter(e => e.type === 'sono').reduce((s, e) => s + overlap(e, day, now), 0);
   const longest24 = Math.max(0, ...S.events.filter(e => e.type === 'sono' && (e.end || now) > day).map(e => (e.end || now) - Math.max(e.start, day)));
-  const feeds24 = feedSessions(day - SESSION_GAP).filter(x => x.start >= day).length;
+  const feeds24 = feedSessions(day - DAY).filter(x => x.start >= day).length;
   const diasSono = new Set(S.events.filter(e => e.type === 'sono' && e.start >= now - 14 * DAY).map(e => startOfDay(e.start))).size;
   const first = S.events.length ? Math.min(...S.events.map(e => e.start)) : now;
   return {
@@ -188,6 +193,9 @@ function renderHoje() {
     h += `<div class="card timer"><div><div class="t" data-timer="${e.start}">${clock(now - e.start)}</div>
       <div class="sub">${e.type === 'sono' ? 'dormindo' : 'mamando no ' + describe(e).toLowerCase()} · começou ${hhmm(e.start)}</div></div>
       <button class="stopbtn" data-stop="${e.id}">Parar</button></div>`;
+    if (isLongFeed(e)) h += `<div class="card warn"><b>Ainda está mamando?</b>
+      <div class="sub">Esta mamada já passou de 1 hora. Se esqueceram de tocar em Parar, informe quanto tempo ela durou.</div>
+      <button class="btn sec" data-edit="${e.id}">Corrigir duração</button></div>`;
   }
   h += `<div class="card"><div class="sub">Última mamada</div>`;
   // "Última mamada" conta a partir do FIM da última mamada terminada
@@ -235,14 +243,15 @@ function eventList(list, emptyMsg = '') {
     return `<li data-edit="${e.id}"><span class="hr">${hhmm(e.start)}</span>
       <span class="ic" style="background:${t.color}">${t.icon}</span>
       <span class="lb">${esc(describe(e))}${(e.note || e.by) ? `<div class="sub">${esc([e.note, e.by && 'por ' + e.by].filter(Boolean).join(' · '))}</div>` : ''}</span>
-      <span class="du">${d}</span></li>`;
+      <span class="du">${e.end && isLongFeed(e) ? '⚠ ' : ''}${d}</span></li>`;
   }).join('') + `</ul></div>`;
 }
 
 function chart(values, color, fmt) {
   const max = Math.max(...values.map(v => v.v), 1);
-  return `<div class="chart">` + values.map(v =>
-    `<div class="bar"><em>${fmt(v.v)}</em><div style="height:${(v.v / max) * 82}%;background:${color}"></div><span>${v.l}</span></div>`
+  const two = values.some(v => v.sub != null); // segunda linha embaixo do dia
+  return `<div class="chart${two ? ' two' : ''}">` + values.map(v =>
+    `<div class="bar"><em>${fmt(v.v)}</em><div style="height:${(v.v / max) * (two ? 62 : 82)}%;background:${color}"></div><span>${v.l}</span>${v.sub == null ? '' : `<span>${v.sub}</span>`}</div>`
   ).join('') + `</div>`;
 }
 function renderSemana() {
@@ -253,7 +262,8 @@ function renderSemana() {
   const n1 = v => v.toFixed(1).replace('.', ',');
   let h = `<div class="sub">Últimos 7 dias</div><h1>Semana</h1>`;
   h += `<div class="card"><div class="sub">Mamadas por dia</div><div class="big">${n1(avg(s => s.feeds))} <small>em média</small></div>
-    ${chart(days.map(x => ({ v: x.s.feeds, l: x.l })), 'var(--peito)', v => v || '')}</div>`;
+    ${chart(days.map(x => ({ v: x.s.feeds, l: x.l, sub: x.s.feedRecs ? `(${x.s.feedRecs})` : '–' })), 'var(--peito)', v => v || '')}
+    <div class="note">Entre parênteses, o total de registros de peito e mamadeira do dia. Troca de peito ou complemento logo em seguida conta como uma mamada só.</div></div>`;
   h += `<div class="card"><div class="sub">Sono por dia</div><div class="big">${n1(avg(s => s.sleep / HOUR))} <small>horas</small></div>
     ${chart(days.map(x => ({ v: x.s.sleep / HOUR, l: x.l })), 'var(--sono)', v => v ? n1(v) : '')}</div>`;
   h += `<div class="card"><div class="sub">Fraldas por dia</div><div class="big">${n1(avg(s => s.diapers.length))} <small>em média</small></div>
@@ -311,9 +321,13 @@ function quick(act) {
   const now = Date.now();
   if (act.startsWith('peito')) {
     const side = act.slice(-1);
-    active().filter(e => e.type === 'peito').forEach(e => e.end = now); // troca de peito encerra o anterior
+    const prev = active().filter(e => e.type === 'peito');
+    prev.forEach(e => e.end = now); // troca de peito encerra o anterior
     S.events.push({ id: uid(), type: 'peito', side, start: now, end: null });
-    return commit();
+    commit();
+    const long = prev.find(isLongFeed);
+    if (long) editSheet(long, false);
+    return;
   }
   if (act === 'sono') {
     const cur = active().find(e => e.type === 'sono');
@@ -334,6 +348,7 @@ function editSheet(e, isNew) {
     `<button class="chip ${(e.side || 'E') === s ? 'on' : ''}" data-chip="side" data-v="${s}">${s === 'E' ? 'Esquerdo' : 'Direito'}</button>`).join('')}</div>`;
   if (t === 'fralda') h += `<label>Tipo</label><div class="chips">${Object.entries(FRALDA).map(([k, v]) =>
     `<button class="chip ${(e.kind || 'xixi') === k ? 'on' : ''}" data-chip="kind" data-v="${k}">${v}</button>`).join('')}</div>`;
+  if (!isNew && isLongFeed(e)) h += `<div class="note">⚠ Esta mamada passou de 1 hora. Se esqueceram de tocar em Parar, corrija a duração abaixo.</div>`;
   h += `<label>${t === 'peso' ? 'Data' : 'Início'}</label><input id="f-start" type="datetime-local" value="${toLocalInput(e.start)}">`;
   if (t === 'peito' || t === 'sono') h += `<label>Duração (min)</label><input id="f-dur" type="number" inputmode="numeric" min="0"
     value="${e.end ? Math.round((e.end - e.start) / MIN) : ''}" placeholder="${e.end || isNew ? '' : 'em andamento'}">`;
@@ -398,7 +413,8 @@ document.addEventListener('click', ev => {
   if (el.dataset.new) return editSheet({ type: el.dataset.new, start: Date.now(), ml: lastMl() }, true);
   if (el.dataset.quick) return quick(el.dataset.quick);
   if (el.dataset.stop) { const e = S.events.find(x => x.id === el.dataset.stop); e.end = Date.now();
-    toast((e.type === 'sono' ? 'Dormiu ' : 'Mamou ') + dur(e.end - e.start)); return commit(); }
+    toast((e.type === 'sono' ? 'Dormiu ' : 'Mamou ') + dur(e.end - e.start)); commit();
+    if (isLongFeed(e)) editSheet(e, false); return; }
   if (el.dataset.fralda) { S.events.push({ id: uid(), type: 'fralda', kind: el.dataset.fralda, start: Date.now() });
     closeSheet(); commit(); return toast('Fralda registrada'); }
   if (el.dataset.edit) return editSheet(S.events.find(x => x.id === el.dataset.edit), false);

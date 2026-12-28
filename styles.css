@@ -35,6 +35,9 @@ h1 { font-size: 30px; margin: 4px 0 14px; } h2 { font-size: 18px; margin: 22px 0
 .list .lb { flex: 1; } .list .du { color: var(--muted); font-size: 14px; }
 .empty { color: var(--muted); text-align: center; padding: 18px 0; }
 .chart { display: flex; align-items: flex-end; gap: 6px; height: 120px; margin-top: 10px; }
+.chart.two { height: 145px; }
+.chart.two + .note { margin-top: 8px; }
+.card.warn { border: 1px solid var(--danger); }
 .bar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
 .bar div { width: 100%; border-radius: 8px 8px 4px 4px; min-height: 3px; }
 .bar em { font-style: normal; font-size: 11px; color: var(--muted); margin-bottom: 3px; }
