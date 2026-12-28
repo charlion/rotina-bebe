@@ -167,6 +167,102 @@ function learnCard(L) {
   return h + `</div>`;
 }
 
+/* ---------- avisos de mudança de padrão ----------
+   Compara as últimas 24 h com a média dos 5 dias anteriores e com mínimos por idade.
+   Fontes: AAP e NHS (6+ fraldas molhadas/dia após a 1ª semana, 8+ mamadas/dia), NICE NG9
+   (mamar 1/2 a 3/4 do habitual já é alerta), Seattle Children's (8 h sem urina).
+   Os cortes são uma triagem conservadora, não um protocolo clínico validado.
+   A família troca pouco a fralda, então nº de trocas < nº de xixis: por isso os avisos de
+   xixi perguntam como está a fralda em vez de concluir que há pouco xixi.
+   Respostas ficam em S.baby.avisos (sincroniza junto com o perfil). */
+const AV_IDADE_MIN = 6, AV_XIXI = 6, AV_XIXI_GRAVE = 2, AV_MAMADAS = 8, AV_SEM_XIXI = 8 * HOUR;
+const AV_QUEDA = .6;                   // 60% da média ou menos = queda de 40%
+const AV_CALMA = 3 * DAY;              // "está tudo bem" silencia o mínimo por 3 dias; se piorar, só por 24 h
+const isWet = e => e.type === 'fralda' && e.kind !== 'coco';
+const isPoo = e => e.type === 'fralda' && e.kind !== 'xixi';
+
+function windowCounts(end) {
+  const a = end - DAY, ev = S.events.filter(e => e.start > a && e.start <= end);
+  return { wet: ev.filter(isWet).length, poo: ev.filter(isPoo).length,
+    feeds: feedSessions(a - DAY).filter(x => x.start > a && x.start <= end).length };
+}
+function patternAlerts(now = Date.now()) {
+  const past = S.events.filter(e => e.start <= now);
+  const first = past.length ? Math.min(...past.map(e => e.start)) : now;
+  const idade = babyAgeDays() ?? Math.floor((now - first) / DAY);
+  if (now - first < DAY || idade < AV_IDADE_MIN) return [];
+  const cur = windowCounts(now), base = [];
+  for (let i = 1; i <= 5; i++) {
+    if (now - (i + 1) * DAY < first) break;
+    const w = windowCounts(now - i * DAY);
+    if (w.feeds >= 4 && w.wet + w.poo >= 1) base.push(w); // dia mal registrado não entra na média
+  }
+  const avg = k => base.length >= 3 ? base.reduce((t, w) => t + w[k], 0) / base.length : null;
+  const m = { wet: avg('wet'), poo: avg('poo'), feeds: avg('feeds') };
+  const caiu = k => m[k] != null && m[k] > 0 && cur[k] <= m[k] * AV_QUEDA;
+  const resp = S.baby.avisos || {};
+  const ans = (k, r, ms) => resp[k] && resp[k].r === r && now - resp[k].at < ms;
+  const out = [], usaFralda = past.some(e => e.type === 'fralda' && now - e.start < 6 * DAY);
+  const usaMamada = past.some(e => isFeed(e) && now - e.start < 6 * DAY);
+
+  // xixi
+  const lastWet = Math.max(0, ...past.filter(isWet).map(e => e.start));
+  const conferida = resp.sem8h && resp.sem8h.r !== 'mal' ? resp.sem8h.at : 0;
+  const seca = !ans('sem8h', 'falei', DAY) && ['sem8h', 'xixi'].some(k => ans(k, 'mal', DAY) && Math.floor(resp[k].at / MIN) * MIN > lastWet);
+  const xixiCalmo = ans('sem8h', 'falei', DAY) || ans('xixi', 'bem', cur.wet <= AV_XIXI_GRAVE || caiu('wet') ? DAY : AV_CALMA);
+  const poucoXixi = usaFralda && (cur.wet < AV_XIXI || caiu('wet')) && !xixiCalmo;
+  // mamadas
+  const mamaMal = ans('mamadas', 'mal', DAY);
+  const mamaCalmo = ans('mamadas', 'bem', caiu('feeds') ? DAY : AV_CALMA);
+  const poucaMamada = usaMamada && ((idade < 30 && cur.feeds < AV_MAMADAS) || caiu('feeds')) && !mamaCalmo;
+
+  if (seca) out.push({ k: 'xixi', tipo: 'seca' });
+  else if (usaFralda && now - Math.max(lastWet, conferida, first) >= AV_SEM_XIXI)
+    out.push({ k: 'sem8h', tipo: 'sem8h', desde: lastWet ? now - lastWet : null });
+  else if (poucoXixi) out.push({ k: 'xixi', tipo: 'xixi', n: cur.wet, media: m.wet, caiu: caiu('wet') });
+  if (mamaMal) out.push({ k: 'mamadas', tipo: 'mamaMal' });
+  else if (poucaMamada) out.push({ k: 'mamadas', tipo: 'mamadas', n: cur.feeds, media: m.feeds, caiu: caiu('feeds'),
+    junto: caiu('feeds') && caiu('wet') && !xixiCalmo,
+    longa: past.find(e => isLongFeed(e) && (e.end || now) > now - DAY) });
+  // cocô
+  if (ans('coco', 'mal', DAY)) out.push({ k: 'coco', tipo: 'liquido' });
+  else if (m.poo != null && cur.poo >= 2 * m.poo && cur.poo >= m.poo + 3 && !ans('coco', 'bem', DAY))
+    out.push({ k: 'coco', tipo: 'coco', n: cur.poo, media: m.poo });
+  return out;
+}
+function alertCards() {
+  const list = patternAlerts(); if (!list.length) return '';
+  const nome = esc(S.baby.name || 'o bebê'), n1 = v => v.toFixed(1).replace('.', ',');
+  const b = (k, r, txt) => `<button class="btn sec" data-aviso="${k}" data-r="${r}">${txt}</button>`;
+  const falta = tipo => `<button class="btn sec" data-falta="${tipo}">Faltou registrar</button>`;
+  const media = a => a.media != null ? ` A média dos dias anteriores é ${n1(a.media)}.` : '';
+  const vezes = (n, um, varios) => n === 0 ? `Nenhuma ${um} registrada` : n === 1 ? `1 ${um} registrada` : `${n} ${varios} registradas`;
+  const LIGUE = 'Ligue para o pediatra agora';
+  const card = {
+    seca: a => [LIGUE, 'Fralda seca ou pouco molhada pode ser desidratação. Enquanto isso, continue oferecendo o leite. Este aviso some quando uma fralda com xixi for registrada.',
+      falta('fralda') + b('sem8h', 'falei', 'Já falei com o pediatra')],
+    sem8h: a => ['Veja a fralda agora', `${a.desde ? `Última fralda com xixi registrada há ${dur(a.desde)}.` : 'Nenhuma fralda com xixi registrada.'} Mesmo trocando menos vezes, ela já deveria estar molhada.`,
+      b('sem8h', 'bem', 'Está molhada') + b('sem8h', 'mal', 'Está seca') + falta('fralda')],
+    xixi: a => ['Como estão as fraldas?', `${vezes(a.n, 'fralda com xixi', 'fraldas com xixi')} nas últimas 24 h.${media(a)} A referência é 6 ou mais por dia, mas trocando menos vezes uma fralda cheia pode juntar vários xixis.`,
+      b('xixi', 'bem', 'Vêm cheias e pesadas') + b('xixi', 'mal', 'Vêm secas ou pouco molhadas') + falta('fralda')],
+    mamadas: a => [a.junto ? LIGUE : `${nome[0].toUpperCase() + nome.slice(1)} está mamando bem?`,
+      `${vezes(a.n, 'mamada', 'mamadas')} nas últimas 24 h.${media(a)}` +
+      (a.junto ? ' As fraldas com xixi também caíram. Se não faltou registrar, fale com o pediatra agora.' :
+        (babyAgeDays() < 30 ? ' No primeiro mês, o esperado é 8 ou mais por dia.' : '') + ' Ofereça o peito ou a mamadeira.') +
+      (a.longa ? ' Há uma mamada com mais de 1 hora: se esqueceram de tocar em Parar, corrija a duração e registre as que faltaram.' : ''),
+      b('mamadas', 'bem', a.junto ? 'Já falei com o pediatra' : 'Está mamando bem') + (a.junto ? '' : b('mamadas', 'mal', 'Recusa ou está muito sonolento')) +
+      falta('mamada') + (a.longa ? `<button class="btn sec" data-edit="${a.longa.id}">Corrigir duração</button>` : '')],
+    mamaMal: a => [LIGUE, 'Recusar várias mamadas ou estar sonolento demais para mamar precisa de avaliação.', b('mamadas', 'bem', 'Já falei com o pediatra')],
+    coco: a => ['O cocô está líquido?', `${vezes(a.n, 'fralda com cocô', 'fraldas com cocô')} nas últimas 24 h.${media(a)} Cocô mole e amarelo é normal em quem mama no peito. Líquido como água, com sangue ou muito diferente do habitual pode ser diarreia.`,
+      b('coco', 'bem', 'Está como sempre') + b('coco', 'mal', 'Líquido ou diferente')],
+    liquido: a => [LIGUE, `Com menos de 3 meses, diarreia precisa de orientação no mesmo dia.`, b('coco', 'bem', 'Já falei com o pediatra')],
+  };
+  const atraso = window.Sync && Sync.atrasada && Sync.atrasada();
+  return list.map(a => { const [t, txt, btns] = card[a.tipo](a);
+    return `<div class="card warn"><b>${t}</b><div class="sub">${txt}</div>${btns}</div>`; }).join('') +
+    `<div class="note" style="margin:0 4px 14px">${atraso ? '⚠ Este celular não está sincronizado: podem faltar registros feitos no outro. ' : ''}Se ${nome} estiver mole, difícil de acordar, com febre ou dificuldade para respirar, procure atendimento agora, sem esperar o app. A falta de aviso não garante que está tudo bem.</div>`;
+}
+
 /* ---------- modo noturno (preferência de cada aparelho, não sincroniza) ---------- */
 const NIGHT_KEY = 'rotina-bebe-noite';
 const nightPref = () => localStorage.getItem(NIGHT_KEY) || 'auto';
@@ -197,6 +293,7 @@ function renderHoje() {
       <div class="sub">Esta mamada já passou de 1 hora. Se esqueceram de tocar em Parar, informe quanto tempo ela durou.</div>
       <button class="btn sec" data-edit="${e.id}">Corrigir duração</button></div>`;
   }
+  h += alertCards();
   h += `<div class="card"><div class="sub">Última mamada</div>`;
   // "Última mamada" conta a partir do FIM da última mamada terminada
   // (troca de peito / complemento com mamadeira em até 20 min = a mesma mamada).
@@ -407,7 +504,13 @@ document.addEventListener('click', ev => {
     document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + el.dataset.tab));
     window.scrollTo(0, 0); return;
   }
-  if (el.id === 'fab') return openSheet(`<h3>Adicionar registro</h3>` + Object.entries(TYPES).map(([k, t]) =>
+  if (el.dataset.aviso) {
+    S.baby.avisos = { ...S.baby.avisos, [el.dataset.aviso]: { r: el.dataset.r, at: Date.now() } };
+    commit(); return toast('Resposta salva');
+  }
+  if (el.dataset.falta === 'fralda') return editSheet({ type: 'fralda', start: Date.now() }, true);
+  if (el.id === 'fab' || el.dataset.falta) return openSheet(`<h3>Adicionar registro</h3>` + Object.entries(TYPES)
+    .filter(([k]) => !el.dataset.falta || k === 'peito' || k === 'mamadeira').map(([k, t]) =>
     `<button class="opt" data-new="${k}"><span class="ic" style="background:${t.color};color:#1a1724">${t.icon}</span>${t.label}</button>`).join('') +
     `<div class="note">Use para registrar algo que já aconteceu, com a hora certa.</div>`);
   if (el.dataset.new) return editSheet({ type: el.dataset.new, start: Date.now(), ml: lastMl() }, true);
