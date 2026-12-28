@@ -28,16 +28,18 @@
         <div class="row"><button class="btn sec" data-sync="now">Sincronizar agora</button>
         <button class="btn sec" data-sync="logout">Sair</button></div>`;
     },
+    // sem conta, sem biblioteca ou há mais de 30 min sem sincronizar: podem faltar registros do outro celular
+    atrasada: () => configured && (!enabled || !user || Date.now() - (meta.lastOk || 0) > 30 * 60e3),
     async push() { if (user) run(); },
   };
   window.Sync = Sync;
 
   async function run() {
     if (busy) { again = true; return; }
-    busy = true;
+    busy = true; const atrasada = Sync.atrasada();
     try { do { again = false; await pushPending(); await pull(); } while (again); lastErr = ''; meta.lastOk = Date.now(); saveMeta(); }
     catch (e) { lastErr = navigator.onLine ? (e.message || 'erro ao sincronizar') : 'sem internet; envio depois'; console.warn(e); }
-    busy = false; refreshBox();
+    busy = false; refreshBox(); if (atrasada && !Sync.atrasada()) App.render();
   }
   async function pushPending() {
     const S = App.S, ids = [...(S.pending || [])];
