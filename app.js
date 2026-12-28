@@ -180,7 +180,7 @@ function applyNight() {
 
 /* ---------- telas ---------- */
 const $ = s => document.querySelector(s);
-function render() { applyNight(); renderHoje(); renderSemana(); renderBebe(); }
+function render() { applyNight(); renderHoje(); renderSemana(); renderPeso(); renderBebe(); }
 
 function renderHoje() {
   const now = Date.now(), today = dayStats(startOfDay(now));

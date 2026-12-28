@@ -18,12 +18,14 @@
 <main id="app">
   <section id="tab-hoje" class="tab active"></section>
   <section id="tab-semana" class="tab"></section>
+  <section id="tab-peso" class="tab"></section>
   <section id="tab-bebe" class="tab"></section>
 </main>
 
 <nav class="tabbar">
   <button data-tab="hoje" class="active"><span class="ti">⌂</span>Hoje</button>
   <button data-tab="semana"><span class="ti">▥</span>Semana</button>
+  <button data-tab="peso"><span class="ti">⚖&#xFE0E;</span>Peso</button>
   <button data-tab="bebe"><span class="ti">♡</span>Bebê</button>
   <button id="fab" aria-label="Adicionar registro">+</button>
 </nav>
@@ -34,6 +36,7 @@
 
 <script src="config.js"></script>
 <script src="vendor/supabase-2.120.0.js"></script>
+<script src="peso.js"></script>
 <script src="app.js"></script>
 <script src="sync.js"></script>
 </body>
