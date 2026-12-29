@@ -4,11 +4,11 @@
 
 const KEY = 'rotina-bebe-v1';
 const TYPES = {
-  peito:     { label: 'Peito',     icon: '◐', color: 'var(--peito)' },
-  mamadeira: { label: 'Mamadeira', icon: '▮', color: 'var(--mamadeira)' },
-  sono:      { label: 'Sono',      icon: '☾', color: 'var(--sono)' },
-  fralda:    { label: 'Fralda',    icon: '◇', color: 'var(--fralda)' },
-  peso:      { label: 'Peso',      icon: '⚖', color: 'var(--peso)' },
+  peito:     { label: 'Peito',     icon: ICO.peitoE, color: 'var(--peito)' },
+  mamadeira: { label: 'Mamadeira', icon: ICO.mamadeira, color: 'var(--mamadeira)' },
+  sono:      { label: 'Sono',      icon: ICO.sono, color: 'var(--sono)' },
+  fralda:    { label: 'Fralda',    icon: ICO.fralda, color: 'var(--fralda)' },
+  peso:      { label: 'Peso',      icon: ICO.peso, color: 'var(--peso)' },
 };
 const FRALDA = { xixi: 'Xixi', coco: 'Cocô', ambos: 'Xixi e cocô' };
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -263,27 +263,32 @@ function alertCards() {
     `<div class="note" style="margin:0 4px 14px">${atraso ? '⚠ Este celular não está sincronizado: podem faltar registros feitos no outro. ' : ''}Se ${nome} estiver mole, difícil de acordar, com febre ou dificuldade para respirar, procure atendimento agora, sem esperar o app. A falta de aviso não garante que está tudo bem.</div>`;
 }
 
-/* ---------- modo noturno (preferência de cada aparelho, não sincroniza) ---------- */
-const NIGHT_KEY = 'rotina-bebe-noite';
-const nightPref = () => localStorage.getItem(NIGHT_KEY) || 'auto';
-const isNight = () => { const p = nightPref(), h = new Date().getHours();
-  return p === 'on' || (p === 'auto' && (h >= 19 || h < 7)); };
-function applyNight() {
-  const on = isNight();
-  document.documentElement.classList.toggle('noite', on);
-  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = on ? '#000000' : '#14121c';
-}
-
 /* ---------- telas ---------- */
 const $ = s => document.querySelector(s);
-function render() { applyNight(); renderHoje(); renderSemana(); renderPeso(); renderBebe(); }
+function render() { applyTema(); renderHoje(); renderSemana(); renderPeso(); renderBebe(); }
 
 function renderHoje() {
   const now = Date.now(), today = dayStats(startOfDay(now));
   const last = S.events.find(isFeed);
   const name = S.baby.name || 'Bebê';
-  let h = `<div class="sub">${esc(name)}${S.baby.birth ? ' · ' + ageText(S.baby.birth) : ''}</div><h1>${isNight() ? 'Esta noite' : 'Hoje'}</h1>`;
   const L = learn();
+  // "Última mamada" conta a partir do FIM da última mamada terminada
+  // (troca de peito / complemento com mamadeira em até 20 min = a mesma mamada).
+  const feeding = active().some(e => e.type === 'peito');
+  const done = feedSessions(last ? last.start - 2 * DAY : now).filter(x => x.items.every(e => e.end || e.type === 'mamadeira'));
+  const ls = done[done.length - 1];
+  let u = `<div class="ultima"><div class="sub">Última mamada</div>`;
+  if (feeding) {
+    u += `<div class="big">agora <small>mamando</small></div>
+      ${ls ? `<div class="sub">a anterior terminou às ${hhmm(ls.end)}</div>` : ''}`;
+  } else if (ls) {
+    const ago = now - ls.end, lados = [...new Set(ls.items.map(e => describe(e).toLowerCase()))].join(' + ');
+    u += `<div class="big">${ago < MIN ? '0 min' : dur(ago)} <small>atrás</small></div>
+      <div class="sub">terminou às ${hhmm(ls.end)}${ls.end > ls.start ? ` · durou ${dur(ls.end - ls.start)}` : ''}</div>
+      <div class="sub">${esc(lados)}</div>`;
+  } else u += `<div class="big">—</div><div class="sub">Nenhuma mamada registrada ainda</div>`;
+  let h = topo(esc(name) + (S.baby.birth ? ' · ' + ageText(S.baby.birth) : ''), isNight() ? 'Esta noite' : 'Hoje', u + `</div>`,
+    `<button class="redondo" data-temas aria-label="Mudar o tema do aplicativo">${ICO.paleta}</button>`);
 
   for (const e of active()) {
     h += `<div class="card timer"><div><div class="t" data-timer="${e.start}">${clock(now - e.start)}</div>
@@ -293,33 +298,17 @@ function renderHoje() {
       <div class="sub">Esta mamada já passou de 1 hora. Se esqueceram de tocar em Parar, informe quanto tempo ela durou.</div>
       <button class="btn sec" data-edit="${e.id}">Corrigir duração</button></div>`;
   }
-  h += alertCards();
-  h += `<div class="card"><div class="sub">Última mamada</div>`;
-  // "Última mamada" conta a partir do FIM da última mamada terminada
-  // (troca de peito / complemento com mamadeira em até 20 min = a mesma mamada).
-  const feeding = active().some(e => e.type === 'peito');
-  const done = feedSessions(last ? last.start - 2 * DAY : now).filter(x => x.items.every(e => e.end || e.type === 'mamadeira'));
-  const ls = done[done.length - 1];
-  if (feeding) {
-    h += `<div class="big">agora <small>mamando</small></div>
-      ${ls ? `<div class="sub">a anterior terminou às ${hhmm(ls.end)}</div>` : ''}`;
-  } else if (ls) {
-    const ago = now - ls.end, lados = [...new Set(ls.items.map(e => describe(e).toLowerCase()))].join(' + ');
-    h += `<div class="big">${ago < MIN ? '0 min' : dur(ago)} <small>atrás</small></div>
-      <div class="sub">terminou às ${hhmm(ls.end)} · ${ls.end > ls.start ? `de ${hhmm(ls.start)} a ${hhmm(ls.end)} (${dur(ls.end - ls.start)})` : `às ${hhmm(ls.start)}`}</div>
-      <div class="sub">${esc(lados)}${today.ml ? ' · ' + today.ml + ' ml de mamadeira hoje' : ''}</div>
-      ${L.feedGap ? `<div class="sub">costuma mamar a cada ~${dur(L.feedGap.med)}, contando de início a início (últimos 3 dias)</div>` : ''}`;
-  } else h += `<div class="big">— </div><div class="sub">Nenhuma mamada registrada ainda</div>`;
-  const xixi = today.diapers.filter(d => d.kind !== 'coco').length, coco = today.diapers.filter(d => d.kind !== 'xixi').length;
-  h += `<div class="stats">
-    <div class="stat"><span><i class="dot" style="background:var(--peito)"></i>Mamadas</span><b>${today.feeds}</b></div>
-    <div class="stat"><span><i class="dot" style="background:var(--sono)"></i>Sono</span><b>${dur(today.sleep)}</b></div>
-    <div class="stat"><span><i class="dot" style="background:var(--fralda)"></i>Fraldas</span><b>${today.diapers.length}</b>
-      <span>${xixi} xixi · ${coco} cocô</span></div></div></div>`;
-
-  h += `<div class="quick">
+  h += `<div class="card quick">
     ${qbtn('peito-E', 'peito', 'Peito E')}${qbtn('peito-D', 'peito', 'Peito D')}
     ${qbtn('mamadeira', 'mamadeira', 'Mamadeira')}${qbtn('sono', 'sono', 'Sono')}${qbtn('fralda', 'fralda', 'Fralda')}</div>`;
+  h += alertCards();
+  const xixi = today.diapers.filter(d => d.kind !== 'coco').length, coco = today.diapers.filter(d => d.kind !== 'xixi').length;
+  h += `<div class="stats">
+    <div class="card stat"><span><i class="dot" style="background:var(--peito)"></i>Mamadas</span><b>${today.feeds}</b>
+      <span>${today.ml ? today.ml + ' ml' : 'hoje'}</span></div>
+    <div class="card stat"><span><i class="dot" style="background:var(--sono)"></i>Sono</span><b>${dur(today.sleep)}</b><span>hoje</span></div>
+    <div class="card stat"><span><i class="dot" style="background:var(--fralda)"></i>Fraldas</span><b>${today.diapers.length}</b>
+      <span>${xixi} xixi · ${coco} cocô</span></div></div>`;
   h += learnCard(L);
 
   const d0 = startOfDay(now);
@@ -330,7 +319,7 @@ function renderHoje() {
   $('#tab-hoje').innerHTML = h;
 }
 const qbtn = (act, type, label) =>
-  `<button class="qbtn" data-quick="${act}"><i style="background:${TYPES[type].color}">${TYPES[type].icon}</i>${label}</button>`;
+  `<button class="qbtn" data-quick="${act}"><i style="background:${TYPES[type].color}">${act === 'peito-D' ? ICO.peitoD : TYPES[type].icon}</i>${label}</button>`;
 
 function eventList(list, emptyMsg = '') {
   if (!list.length) return `<div class="card empty">${emptyMsg}</div>`;
@@ -338,7 +327,7 @@ function eventList(list, emptyMsg = '') {
     const t = TYPES[e.type];
     const d = (e.type === 'peito' || e.type === 'sono') ? (e.end ? dur(e.end - e.start) : 'agora') : '';
     return `<li data-edit="${e.id}"><span class="hr">${hhmm(e.start)}</span>
-      <span class="ic" style="background:${t.color}">${t.icon}</span>
+      <span class="ic" style="background:${t.color}">${e.side === 'D' ? ICO.peitoD : t.icon}</span>
       <span class="lb">${esc(describe(e))}${(e.note || e.by) ? `<div class="sub">${esc([e.note, e.by && 'por ' + e.by].filter(Boolean).join(' · '))}</div>` : ''}</span>
       <span class="du">${e.end && isLongFeed(e) ? '⚠ ' : ''}${d}</span></li>`;
   }).join('') + `</ul></div>`;
@@ -357,7 +346,7 @@ function renderSemana() {
   const full = days.slice(0, 6).filter(x => x.s.feeds || x.s.diapers.length || x.s.sleep); // dias completos com dados
   const avg = f => full.length ? (full.reduce((a, x) => a + f(x.s), 0) / full.length) : 0;
   const n1 = v => v.toFixed(1).replace('.', ',');
-  let h = `<div class="sub">Últimos 7 dias</div><h1>Semana</h1>`;
+  let h = topo('Últimos 7 dias', 'Semana');
   h += `<div class="card"><div class="sub">Mamadas por dia</div><div class="big">${n1(avg(s => s.feeds))} <small>em média</small></div>
     ${chart(days.map(x => ({ v: x.s.feeds, l: x.l, sub: x.s.feedRecs ? `(${x.s.feedRecs})` : '–' })), 'var(--peito)', v => v || '')}
     <div class="note">Entre parênteses, o total de registros de peito e mamadeira do dia. Troca de peito ou complemento logo em seguida conta como uma mamada só.</div></div>`;
@@ -388,7 +377,7 @@ const SIGNS = [
   'Convulsão ou qualquer coisa que pareça grave: ligue para o SAMU (192).',
 ];
 function renderBebe() {
-  let h = `<div class="sub">Seu bebê, seus dados</div><h1>${esc(S.baby.name) || 'Bebê'}</h1>`;
+  let h = topo('Seu bebê, seus dados', esc(S.baby.name) || 'Bebê');
   h += `<div class="card"><label>Nome</label><input id="b-name" value="${esc(S.baby.name)}" placeholder="Nome do bebê">
     <label>Nascimento</label><input id="b-birth" type="date" value="${esc(S.baby.birth)}">
     ${S.baby.birth ? `<div class="sub" style="margin-top:8px">${ageText(S.baby.birth)}</div>` : ''}
@@ -397,6 +386,7 @@ function renderBebe() {
     <div><label>Peso (kg)</label><input id="p-kg" type="number" inputmode="decimal" step="0.01" placeholder="6,14"></div>
     <div><label>Data</label><input id="p-date" type="date" value="${toLocalInput(Date.now()).slice(0, 10)}"></div></div>
     <button class="btn sec" id="p-add">Registrar peso</button></div>`;
+  h += `<h2>Tema</h2><div class="card">${temasHTML()}</div>`;
   h += `<h2>Sinais para falar com o pediatra</h2><div class="card"><ul class="signs">` +
     SIGNS.map(s => `<li>${s}</li>`).join('') +
     `</ul><div class="note">Lista de orientação geral, baseada em recomendações da Sociedade Brasileira de Pediatria e da American Academy of Pediatrics. Não substitui o pediatra: na dúvida, ligue para ele.</div></div>`;
@@ -433,7 +423,7 @@ function quick(act) {
     return commit();
   }
   if (act === 'fralda') return openSheet(`<h3>Fralda</h3>` + Object.entries(FRALDA).map(([k, v]) =>
-    `<button class="opt" data-fralda="${k}"><span class="ic">◇</span>${v}<span class="sub" style="margin-left:auto">agora, ${hhmm(now)}</span></button>`).join(''));
+    `<button class="opt" data-fralda="${k}"><span class="ic" style="background:var(--fralda)">${ICO.fralda}</span>${v}<span class="sub" style="margin-left:auto">agora, ${hhmm(now)}</span></button>`).join(''));
   if (act === 'mamadeira') return editSheet({ type: 'mamadeira', start: now, ml: lastMl() }, true);
 }
 const lastMl = () => (S.events.find(e => e.type === 'mamadeira') || {}).ml || 120;
@@ -511,7 +501,7 @@ document.addEventListener('click', ev => {
   if (el.dataset.falta === 'fralda') return editSheet({ type: 'fralda', start: Date.now() }, true);
   if (el.id === 'fab' || el.dataset.falta) return openSheet(`<h3>Adicionar registro</h3>` + Object.entries(TYPES)
     .filter(([k]) => !el.dataset.falta || k === 'peito' || k === 'mamadeira').map(([k, t]) =>
-    `<button class="opt" data-new="${k}"><span class="ic" style="background:${t.color};color:#1a1724">${t.icon}</span>${t.label}</button>`).join('') +
+    `<button class="opt" data-new="${k}"><span class="ic" style="background:${t.color}">${t.icon}</span>${t.label}</button>`).join('') +
     `<div class="note">Use para registrar algo que já aconteceu, com a hora certa.</div>`);
   if (el.dataset.new) return editSheet({ type: el.dataset.new, start: Date.now(), ml: lastMl() }, true);
   if (el.dataset.quick) return quick(el.dataset.quick);
@@ -526,6 +516,12 @@ document.addEventListener('click', ev => {
     if (!kg) return toast('Informe o peso');
     S.events.push({ id: uid(), type: 'peso', kg, start: new Date($('#p-date').value + 'T12:00').getTime() });
     commit(); return toast('Peso registrado'); }
+  if ('temas' in el.dataset) return openSheet(`<h3>Tema do aplicativo</h3>` + temasHTML());
+  if (el.dataset.escolhe) {
+    localStorage.setItem(TEMA_KEY, el.dataset.escolhe); render();
+    if (!$('#sheet').classList.contains('hidden')) $('#sheet').innerHTML = `<h3>Tema do aplicativo</h3>` + temasHTML();
+    return toast(isNight() ? 'Tema salvo. Aparece fora do modo noturno' : 'Tema: ' + TEMAS[el.dataset.escolhe].nome);
+  }
   if (el.dataset.night) { localStorage.setItem(NIGHT_KEY, el.dataset.night); render(); return toast('Modo noturno: ' + el.textContent); }
   if (el.id === 'x-csv') return exportCSV();
   if (el.id === 'x-json') return download('rotina-bebe-backup.json', JSON.stringify(S, null, 1), 'application/json');

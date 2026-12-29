@@ -103,7 +103,7 @@ function graficoPeso(ps) {
 function renderPeso() {
   const ps = pesagens(), nome = esc(S.baby.name || 'Bebê');
   const novo = `<button class="btn sec" data-new="peso">Registrar peso</button>`;
-  let h = `<div class="sub">${nome}</div><h1>Peso</h1>`;
+  let h = topo(nome, 'Peso');
   if (!ps.length) { $('#tab-peso').innerHTML = h + `<div class="card"><div class="empty">Nenhum peso registrado ainda.</div>${novo}</div>`; return; }
 
   const u = ps[ps.length - 1], nasc = ps.find(p => p.idade === 0), R = ritmoPeso(ps);
