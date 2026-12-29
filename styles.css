@@ -12,12 +12,17 @@
 [data-tema="sol"] { --bg: #fff4ea; --card2: #fde7d9; --text: #3b1a2a; --muted: #775661; --accent: #b0344f; --ceu1: #7d2a57; --ceu2: #ef8a5c; }
 [data-tema="floresta"] { --bg: #f6f7ea; --card2: #e7efdb; --text: #1a3025; --muted: #55685a; --accent: #1f6a4b; --ceu1: #17493a; --ceu2: #4f9b76; }
 [data-tema="lavanda"] { --bg: #faf6ff; --card2: #ede6fb; --text: #2a2145; --muted: #655b84; --accent: #5a44ab; --ceu1: #46358c; --ceu2: #9079d6; }
-[data-tema="mar"], [data-tema="estrelas"] {
+[data-tema="savana"] { --bg: #fff8e9; --card2: #fbeacb; --text: #3a2410; --muted: #74593c; --accent: #97500f; --ceu1: #7c3f10; --ceu2: #f0ae4c; }
+[data-tema="bichos"] { --bg: #f9f8ea; --card2: #ebeed3; --text: #283015; --muted: #5f6646; --accent: #556a1d; --ceu1: #3a4a1c; --ceu2: #a5b256; }
+[data-tema="sonhos"] { --bg: #fff5fb; --card2: #fbe4f1; --text: #381c47; --muted: #735a7d; --accent: #86399a; --ceu1: #6b3585; --ceu2: #ee9fc4; }
+[data-tema="brinquedos"] { --bg: #fdf6ea; --card2: #dff0ee; --text: #12333a; --muted: #526a6e; --accent: #bb3a30; --ceu1: #0e5a68; --ceu2: #46b3b0; }
+[data-tema="mar"], [data-tema="estrelas"], [data-tema="espaco"] {
   --peito: #f29bbf; --mamadeira: #f2c46b; --sono: #b3a0f5; --fralda: #7cc8f2; --peso: #8be0b4;
   --danger: #ff8585; --line: #ffffff1a; --sombra: none; color-scheme: dark;
 }
 [data-tema="mar"] { --bg: #071c28; --card: #0f2c3b; --card2: #193d4e; --text: #e8f6f8; --muted: #97b6c0; --accent: #5fd4cf; --on-accent: #05202a; --ic: #05202a; --ceu1: #06283a; --ceu2: #1a7c8c; }
 [data-tema="estrelas"] { --bg: #12101f; --card: #1f1b31; --card2: #2c2745; --text: #f3f0fa; --muted: #a9a2c0; --accent: #c7a6ff; --on-accent: #1a1724; --ic: #1a1724; --ceu1: #17132f; --ceu2: #54439a; }
+[data-tema="espaco"] { --bg: #0a0e22; --card: #161c3a; --card2: #232b52; --text: #eef1ff; --muted: #a2abd0; --accent: #ffab7a; --on-accent: #26120a; --ic: #101532; --ceu1: #080c26; --ceu2: #35459a; }
 /* modo noturno: preto, âmbar, pouco brilho e pouca luz azul; vale por cima de qualquer tema */
 html.noite {
   --bg: #000; --card: #120c08; --card2: #1d140d; --text: #e8b98a; --muted: #a07e63; --line: #ffffff10;
@@ -42,13 +47,15 @@ b { font-weight: 800; }
 
 /* topo ilustrado; a faixa mantém o relógio do iPhone (sempre branco) legível ao rolar */
 .faixa-topo { position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top); background: var(--ceu1); z-index: 5; }
-.topo { position: relative; margin: 0 -16px; padding: calc(18px + env(safe-area-inset-top)) 20px 92px; overflow: hidden;
+.topo { position: relative; margin: 0 -16px; padding: calc(18px + env(safe-area-inset-top)) 20px 104px; overflow: hidden;
   color: var(--no-topo); background: linear-gradient(var(--ceu1) 45%, var(--ceu2)); }
-.topo.alto { padding-bottom: 128px; }
+.topo.alto { padding-bottom: 138px; }
 .topo .sub, .topo .big small { color: inherit; }
 .topo-txt { position: relative; } .topo-l { display: flex; justify-content: space-between; align-items: flex-start; }
 .ultima { margin-top: 20px; } .topo .big { font-size: 60px; line-height: 1.05; }
-.cena { position: absolute; left: 0; bottom: -1px; width: 100%; height: 124px; }
+/* o cartão seguinte cobre 18px do topo: a cena fica acima disso e a faixa de baixo já é a cor da página */
+.cena { position: absolute; left: 0; bottom: 13px; width: 100%; height: 124px; overflow: visible; }
+.topo::after { content: ""; position: absolute; inset: auto 0 0; height: 14px; background: var(--bg); }
 .redondo { border: 0; width: 44px; height: 44px; border-radius: 50%; background: #ffffff26; color: inherit; display: grid; place-items: center; font-size: 23px; }
 .topo + .card, .topo + .note { position: relative; margin-top: -18px; }
 @media (min-width: 561px) { .topo { border-radius: 0 0 28px 28px; } }
@@ -125,7 +132,7 @@ a { color: var(--accent); }
 .tema { border: 0; padding: 0; border-radius: 20px; overflow: hidden; background: var(--bg); color: var(--text); text-align: left; box-shadow: 0 0 0 1px var(--line); }
 .tema[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--accent); }
 .mini { display: block; position: relative; height: 92px; background: linear-gradient(var(--ceu1) 20%, var(--ceu2)); overflow: hidden; }
-.mini .cena { height: 84px; }
+.mini .cena { height: 84px; bottom: -1px; }
 .tema-n { display: block; padding: 5px 12px 11px; font-size: 14px; font-weight: 700; }
 .tema[aria-pressed="true"] .tema-n::after { content: " ✓"; color: var(--accent); }
 
