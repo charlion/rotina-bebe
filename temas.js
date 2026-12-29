@@ -141,6 +141,7 @@ const ICO = {
   sono: svgIco('<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>'),
   fralda: svgIco('<path d="M3 6.5h18v3.2c-4.5.3-7 3.3-7.3 7.8h-3.4C10 13 7.5 10 3 9.7z"/>'),
   peso: svgIco('<rect x="3.5" y="4" width="17" height="16.5" rx="4"/><path d="M8 10.5a5.5 5.5 0 0 1 8 0l-2 2h-4zM12 12l1-2.5"/>'),
+  livro: svgIco('<path d="M12 6.5C10 5 7 4.5 3.5 4.8v13.7c3.5-.3 6.5.2 8.5 1.7 2-1.5 5-2 8.5-1.7V4.8C17 4.5 14 5 12 6.5zM12 6.5v13.7"/>'),
   voltar: svgIco('<path d="M14.5 6 8.5 12l6 6"/>'),
   avancar: svgIco('<path d="M9.5 6l6 6-6 6"/>'),
   paleta: svgIco('<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2.2-.6-1.5.4-2.8 2-2.8H18a3 3 0 0 0 3-3C21 7 17 3 12 3z"/><path d="M7.5 12h.01M9.5 7.8h.01M14.5 7.5h.01"/>'),

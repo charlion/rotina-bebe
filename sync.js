@@ -2,7 +2,8 @@
 /* Sincronização com o Supabase.
    O app continua funcionando sem internet: grava no aparelho e envia quando der.
    Cada registro vira uma linha em public.registros; o perfil do bebê usa o id "__perfil".
-   Conflito: quem tem alteração local ainda não enviada vence; o resto segue o servidor. */
+   Conflito: quem tem alteração local ainda não enviada vence; o resto segue o servidor.
+   Exceção: o livro do bebê (dentro do perfil) é juntado campo a campo, vale a mudança mais recente. */
 (function () {
   const cfg = window.APP_CONFIG || {};
   const configured = !!(cfg.supabaseUrl && cfg.supabaseKey);
@@ -44,6 +45,7 @@
   async function pushPending() {
     const S = App.S, ids = [...(S.pending || [])];
     if (!ids.length) return;
+    if (ids.includes('__perfil')) await juntaPerfil();
     const byId = new Map(S.events.map(e => [e.id, e]));
     const rows = ids.map(id => id === '__perfil' ? { id, data: S.baby, deleted: false }
       : byId.has(id) ? { id, data: byId.get(id), deleted: false } : { id, data: {}, deleted: true });
@@ -58,6 +60,19 @@
     localStorage.setItem('rotina-bebe-v1', JSON.stringify(S2));
   }
 
+  /* antes de enviar o perfil, traz do servidor o que falta aqui: a linha é gravada inteira e apagaria o que o outro celular preencheu */
+  async function juntaPerfil() {
+    const { data, error } = await db.from('registros').select('data').eq('id', '__perfil').eq('deleted', false).maybeSingle();
+    if (error) throw error;
+    if (!data) return;
+    const S = App.S, r = data.data, antes = JSON.stringify(S.baby), livro = juntaLivro(S.baby.livro, r.livro);
+    // celular novo, ainda sem nome ou nascimento, não apaga os que já estão no servidor
+    S.baby = { ...S.baby, name: S.baby.name || r.name || '', birth: S.baby.birth || r.birth || '', ...(livro && { livro }) };
+    if (JSON.stringify(S.baby) === antes) return;
+    localStorage.setItem('rotina-bebe-v1', JSON.stringify(S));
+    App.resetSnap(); App.render();
+  }
+
   async function pull() {
     let q = db.from('registros').select('id,data,deleted,updated_at').order('updated_at').limit(1000);
     // margem de 5 s para não perder linhas gravadas quase ao mesmo tempo; reaplicar é inofensivo
@@ -70,7 +85,13 @@
     let changed = false;
     for (const r of data) {
       if (pend.has(r.id)) continue;
-      if (r.id === '__perfil') { if (!r.deleted && JSON.stringify(S.baby) !== JSON.stringify(r.data)) { S.baby = r.data; changed = true; } continue; }
+      if (r.id === '__perfil') { 
+        if (r.deleted) continue;
+        const livro = juntaLivro(S.baby.livro, r.data.livro), novo = livro ? { ...r.data, livro } : r.data;
+        if (livroTemNovo(S.baby.livro, r.data.livro)) { S.pending = [...new Set([...(S.pending || []), '__perfil'])]; again = changed = true; }
+        if (JSON.stringify(S.baby) !== JSON.stringify(novo)) { S.baby = novo; changed = true; }
+        continue;
+      }
       if (r.deleted) { if (map.delete(r.id)) changed = true; }
       else if (JSON.stringify(map.get(r.id)) !== JSON.stringify(r.data)) { map.set(r.id, r.data); changed = true; }
     }
