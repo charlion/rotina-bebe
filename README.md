@@ -1,6 +1,6 @@
 # Rotina do Bebê
 
-App web instalável (PWA) para registrar mamadas (peito e mamadeira), sono, fraldas e peso (com gráfico sobre a curva da OMS), com sincronização entre celulares via Supabase, seis temas e modo noturno.
+App web instalável (PWA) para registrar mamadas (peito e mamadeira), sono, fraldas e peso (com gráfico sobre a curva da OMS), com sincronização entre celulares via Supabase, onze temas e modo noturno.
 
 - Sem build: HTML, CSS e JavaScript puros. Publicado pelo GitHub Pages.
 - `temas.js`: nome e ilustração de cada tema, ícones e modo noturno. As cores ficam em `styles.css` (`[data-tema="..."]`). Fonte Nunito (licença OFL) em `fonts/`.
