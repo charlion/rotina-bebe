@@ -156,6 +156,19 @@ a { color: var(--accent); }
 .dia > button > .ico { font-size: 20px; color: var(--muted); flex: none; transition: transform .15s; } .dia.aberto > button > .ico { transform: rotate(90deg); }
 .dia > .card { padding: 14px 0 16px; margin: 0; border-radius: 0; box-shadow: none; border-top: 1px solid var(--line); }
 
+/* Livro do bebê */
+.abre-livro { display: flex; align-items: center; gap: 14px; width: 100%; border: 0; color: var(--text); text-align: left; }
+.abre-livro .ic { background: var(--accent); color: var(--on-accent); } .abre-livro .lb { flex: 1; min-width: 0; } .abre-livro > .ico { font-size: 20px; color: var(--muted); flex: none; }
+.lb > .sub { display: block; font-weight: 500; }
+.cap { padding: 14px 0 18px; border-top: 1px solid var(--line); }
+.cap h4, .sheet h4 { font-size: 16px; font-weight: 800; margin: 20px 0 6px; } .cap h4:first-child { margin-top: 0; }
+.sheet h4 { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); }
+.campo { padding: 6px 0; } .campo span { display: block; color: var(--muted); font-size: 13px; } .campo b { font-weight: 700; white-space: pre-line; overflow-wrap: anywhere; }
+.cap .list li { padding: 0; } .linha-l { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 0; border: 0; background: none; color: var(--text); text-align: left; overflow-wrap: anywhere; }
+.marca { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--muted); flex: none; display: grid; place-items: center; font: 800 15px/1 Nunito, sans-serif; }
+.marca.ok { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.sugere { margin-top: 8px; gap: 6px; } .sugere .chip { padding: 7px 11px; font-size: 13px; }
+
 /* aba Peso */
 .gpeso { display: block; width: 100%; height: auto; margin: 4px 0 8px; }
 .gpeso text { fill: var(--muted); font-size: 11px; }
