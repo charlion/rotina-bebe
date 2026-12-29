@@ -265,7 +265,7 @@ function alertCards() {
 
 /* ---------- telas ---------- */
 const $ = s => document.querySelector(s);
-function render() { applyTema(); renderHoje(); renderSemana(); renderPeso(); renderBebe(); }
+function render() { applyTema(); renderHoje(); renderSemana(); renderHistorico(); renderPeso(); renderBebe(); }
 
 function renderHoje() {
   const now = Date.now(), today = dayStats(startOfDay(now));
@@ -340,13 +340,17 @@ function chart(values, color, fmt) {
     `<div class="bar"><em>${fmt(v.v)}</em><div style="height:${(v.v / max) * (two ? 62 : 82)}%;background:${color}"></div><span>${v.l}</span>${v.sub == null ? '' : `<span>${v.sub}</span>`}</div>`
   ).join('') + `</div>`;
 }
+let semAtras = 0; // quantas semanas atrás a aba Semana está mostrando
 function renderSemana() {
-  const t0 = startOfDay(Date.now()), days = [];
+  const hoje = startOfDay(Date.now()), primeiro = S.events.reduce((a, e) => Math.min(a, e.start), Date.now());
+  const t0 = hoje - semAtras * 7 * DAY, days = [], dm = t => new Date(t).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
   for (let i = 6; i >= 0; i--) { const d = t0 - i * DAY; days.push({ d, s: dayStats(d), l: DOW[new Date(d).getDay()] }); }
-  const full = days.slice(0, 6).filter(x => x.s.feeds || x.s.diapers.length || x.s.sleep); // dias completos com dados
+  const full = days.filter(x => x.d < hoje && (x.s.feeds || x.s.diapers.length || x.s.sleep)); // dias completos com dados
   const avg = f => full.length ? (full.reduce((a, x) => a + f(x.s), 0) / full.length) : 0;
   const n1 = v => v.toFixed(1).replace('.', ',');
-  let h = topo('Últimos 7 dias', 'Semana');
+  let h = topo(semAtras ? 'Semanas anteriores' : 'Últimos 7 dias', 'Semana');
+  h += `<div class="card nav"><button class="seta" data-sem="1" aria-label="Semana anterior"${days[0].d <= primeiro ? ' disabled' : ''}>${ICO.voltar}</button>
+    <b>${dm(days[0].d)} a ${dm(t0)}</b><button class="seta" data-sem="-1" aria-label="Próxima semana"${semAtras ? '' : ' disabled'}>${ICO.avancar}</button></div>`;
   h += `<div class="card"><div class="sub">Mamadas por dia</div><div class="big">${n1(avg(s => s.feeds))} <small>em média</small></div>
     ${chart(days.map(x => ({ v: x.s.feeds, l: x.l, sub: x.s.feedRecs ? `(${x.s.feedRecs})` : '–' })), 'var(--peito)', v => v || '')}
     <div class="note">Entre parênteses, o total de registros de peito e mamadeira do dia. Troca de peito ou complemento logo em seguida conta como uma mamada só.</div></div>`;
@@ -356,13 +360,13 @@ function renderSemana() {
     ${chart(days.map(x => ({ v: x.s.diapers.length, l: x.l })), 'var(--fralda)', v => v || '')}</div>`;
   h += `<div class="card"><div class="sub">Mamadeira por dia</div>
     ${chart(days.map(x => ({ v: x.s.ml, l: x.l })), 'var(--mamadeira)', v => v ? v : '')}<div class="note">em ml</div></div>`;
-  const pesos = S.events.filter(e => e.type === 'peso');
+  const pesos = S.events.filter(e => e.type === 'peso' && (!semAtras || e.start < t0 + DAY));
   if (pesos.length) {
     const [a, b] = pesos; const diff = b ? Math.round((a.kg - b.kg) * 1000) : 0;
     h += `<div class="card"><div class="sub">Peso</div><div class="big">${String(a.kg).replace('.', ',')} <small>kg</small></div>
       <div class="sub">${new Date(a.start).toLocaleDateString('pt-BR')}${b ? ` · ${diff >= 0 ? '+' : ''}${diff} g desde ${new Date(b.start).toLocaleDateString('pt-BR')}` : ''}</div></div>`;
   }
-  h += `<div class="note">A média considera só os 6 dias anteriores com registros (hoje ainda não terminou).</div>`;
+  h += `<div class="note">${semAtras ? 'A média considera só os dias com registros.' : 'A média considera só os 6 dias anteriores com registros (hoje ainda não terminou).'}</div>`;
   $('#tab-semana').innerHTML = h;
 }
 
@@ -492,8 +496,9 @@ document.addEventListener('click', ev => {
   if (el.dataset.tab) {
     document.querySelectorAll('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b === el));
     document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + el.dataset.tab));
-    window.scrollTo(0, 0); return;
+    renderHistorico(); window.scrollTo(0, 0); return;
   }
+  if (el.dataset.sem) { semAtras = Math.max(0, semAtras + +el.dataset.sem); return renderSemana(); }
   if (el.dataset.aviso) {
     S.baby.avisos = { ...S.baby.avisos, [el.dataset.aviso]: { r: el.dataset.r, at: Date.now() } };
     commit(); return toast('Resposta salva');
