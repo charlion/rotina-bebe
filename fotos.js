@@ -5,8 +5,9 @@
 
    No aparelho (IndexedDB): "itens" = dados de cada foto, "img" = imagens, "kv" = cursor da sincronização.
    No Supabase: tabela fotos + bucket privado "fotos", com <id>/m.jpg (miniatura) e <id>/g.jpg (grande).
-   Item: { id, data: { at, cap, by, w, h, sz }, env, pend, rev, del }
+   Item: { id, data: { at, cap, by, w, h, sz, mes, liv }, env, pend, rev, del }
      at   data da foto, "AAAA-MM-DDTHH:MM", hora local de quando foi tirada
+     mes  é a foto do mês desta idade (0 = recém-nascido); liv = chave da "Primeira vez" no Livro (pri:...)
      env  as imagens e a linha já estão no servidor
      pend tem mudança para enviar; rev muda a cada alteração, para não perder edição feita durante o envio
      del  apagada aqui, falta apagar no servidor */
@@ -14,7 +15,8 @@
   const LADO_G = 1600, LADO_M = 480, MAX_BYTES = 1.9 * 1024 * 1024, COTA = 1024 ** 3;
   const F = new Map();        // id -> item
   const urls = new Map();     // id -> endereço temporário da miniatura
-  let banco = null, db = null, busy = false, again = false, erro = '', ultimoHTML = '', canal = null;
+  let banco = null, db = null, busy = false, again = false, erro = '', ultimoHTML = '', canal = null, carregou = false;
+  let escolhidas = null;      // modo comparar: ids já tocados; null = desligado
 
   /* ---------- armazenamento no aparelho ---------- */
   const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -23,7 +25,7 @@
     o.onupgradeneeded = () => { o.result.createObjectStore('itens', { keyPath: 'id' }); o.result.createObjectStore('img'); o.result.createObjectStore('kv'); };
     banco = await req(o);
     for (const it of await req(loja('itens').getAll())) F.set(it.id, it);
-    renderFotos();
+    carregou = true; redesenhar();
   })().catch(e => { console.warn(e); erro = 'este navegador não deixou guardar fotos'; });
   const loja = (n, modo = 'readonly') => banco.transaction(n, modo).objectStore(n);
   const guardar = it => { F.set(it.id, it); return req(loja('itens', 'readwrite').put(it)); };
@@ -73,7 +75,7 @@
       return { g, m, exif, at: exif || toLocalInput(file.lastModified || Date.now()) };
     } finally { URL.revokeObjectURL(u); }
   }
-  async function adicionar(files) {
+  async function adicionar(files, extra = {}) {
     await pronto; if (!banco) return toast('Não consegui guardar: ' + erro);
     navigator.storage?.persist?.().catch(() => {}); // pede para o celular não limpar as fotos sozinho
     const novas = []; let falhas = 0, cheio = false;
@@ -82,15 +84,17 @@
       try {
         const p = await preparar(f), id = uid();
         await guardarImg(id, 'm', p.m.b); await guardarImg(id, 'g', p.g.b);
-        const it = { id, data: { at: p.at, by: window.Sync && Sync.nome() || undefined, w: p.g.w, h: p.g.h, sz: p.g.b.size + p.m.b.size }, env: false, pend: true, rev: 1 };
+        const { quando, ...mais } = extra; // quando: data do momento no Livro, usada se a foto não tiver a própria
+        const it = { id, data: { ...mais, at: p.exif || !quando ? p.at : quando + 'T12:00', by: window.Sync && Sync.nome() || undefined, w: p.g.w, h: p.g.h, sz: p.g.b.size + p.m.b.size }, env: false, pend: true, rev: 1 };
         await guardar(it); novas.push({ it, certa: !!p.exif });
       } catch (e) { console.warn(e); falhas++; if (e && e.name === 'QuotaExceededError') { cheio = true; break; } }
     }
-    renderFotos(true);
+    if (extra.mes != null && novas.length) await marcarMes(novas[0].it.id, extra.mes, true);
+    redesenhar();
     if (cheio) toast('O celular está sem espaço para mais fotos');
     else if (falhas) toast(plural(falhas, 'foto não pôde ser aberta', 'fotos não puderam ser abertas'));
     else toast(plural(novas.length, 'foto adicionada', 'fotos adicionadas'));
-    if (novas.length) conferir(novas);
+    if (novas.length) conferir(novas.map(n => ({ ...n, it: F.get(n.it.id) })));
     enviar();
   }
 
@@ -110,7 +114,7 @@
     } catch (e) {
       console.warn(e);
       erro = !db ? '' : !navigator.onLine ? 'sem internet; envio depois' : semTabela(e) ? 'falta ativar a galeria no Supabase (rodar o fotos.sql)' : e.message || 'erro ao sincronizar';
-    } finally { busy = false; renderFotos(); }
+    } finally { busy = false; redesenhar(); }
   }
   function sair() { if (canal && db) db.removeChannel(canal); canal = null; db = null; }
 
@@ -211,7 +215,70 @@
   }
   const tamanho = b => b < 1e6 ? '<1 MB' : Math.round(b / 1024 ** 2) + ' MB';
 
-  function renderFotos(forcar) {
+  /* ---------- foto do mês ---------- */
+  /* meses completos na data; até 3 dias antes de completar já vale o mês seguinte */
+  function mesDe(d) {
+    const i = idadeEm(d); if (!i || i[0] < 0) return null;
+    return (somaMeses(S.baby.birth, i[0] + 1) - new Date(d + 'T00:00')) / DAY <= 3.1 ? i[0] + 1 : i[0];
+  }
+  const fotoDoMes = n => visiveis().find(i => i.data.mes === n);
+  async function marcarMes(id, n, liga) { // uma por mês: marcar uma desmarca a anterior
+    for (const it of visiveis()) {
+      const certo = it.id === id ? (liga ? n : undefined) : it.data.mes === n && liga ? undefined : it.data.mes;
+      if (certo !== it.data.mes) await guardar({ ...it, data: { ...it.data, mes: certo }, pend: true, rev: it.rev + 1 });
+    }
+  }
+  /* peso registrado mais perto da data, até 15 dias de distância */
+  function pesoPerto(d) {
+    const t = new Date(d + 'T12:00').getTime(); let m = null;
+    for (const e of S.events) if (e.type === 'peso' && Math.abs(e.start - t) <= 15 * DAY && (!m || Math.abs(e.start - t) < Math.abs(m.start - t))) m = e;
+    return m ? String(m.kg).replace('.', ',') + ' kg' : '';
+  }
+  function mesesHTML() {
+    const agora = mesDe(toLocalInput(Date.now()).slice(0, 10)); if (agora == null) return '';
+    let h = '';
+    for (let n = agora; n >= 0; n--) {
+      const it = fotoDoMes(n), nome = n ? mesesTxt(n) : 'Recém-nascido';
+      h += it ? `<button class="mes" data-foto="${esc(it.id)}" aria-label="Foto do mês: ${nome}"><span class="foto">${miniHTML(it.id)}</span><b>${nome}</b><span>${pesoPerto(dia(it)) || '&nbsp;'}</span></button>`
+        : `<button class="mes" data-foto-mes="${n}" aria-label="Escolher a foto de ${nome}"><span class="foto vaga">+</span><b>${nome}</b><span>escolher</span></button>`;
+    }
+    return `<h2>Foto do mês</h2><div class="meses">${h}</div>`;
+  }
+  /* aviso na aba Hoje, na primeira semana depois de completar mês */
+  const AVISO = 'rotina-bebe-foto-mes';
+  function lembrete() {
+    const i = carregou && idadeEm(toLocalInput(Date.now()).slice(0, 10));
+    if (!i || i[0] < 1 || i[1] > 6 || fotoDoMes(i[0]) || localStorage.getItem(AVISO) === String(i[0])) return '';
+    return `<div class="card"><b>${esc(S.baby.name || 'O bebê')} completou ${mesesTxt(i[0])}!</b><div class="sub">Que tal a foto do mês? No mesmo lugar e na mesma posição, fica mais fácil ver o quanto cresceu.</div>
+      <div class="row"><button class="btn" data-foto-mes="${i[0]}">Escolher foto</button><button class="btn sec" data-foto-depois="${i[0]}">Agora não</button></div></div>`;
+  }
+  /* fotos de uma "Primeira vez" do Livro */
+  const doLivro = k => `<div class="fotos-l">${visiveis().filter(i => i.data.liv === k).map(i => `<button class="foto" data-foto="${esc(i.id)}" aria-label="Foto de ${dataBR(dia(i))}">${miniHTML(i.id)}</button>`).join('')}
+    <button class="chip" data-foto-liv="${esc(k)}">+ Foto</button></div>`;
+
+  /* ---------- comparar duas fotos ---------- */
+  function comparar() {
+    const par = escolhidas.map(id => F.get(id)).filter(i => i && !i.del).sort((a, b) => a.data.at.localeCompare(b.data.at));
+    escolhidas = null; renderFotos(); if (par.length < 2) return;
+    abrirVisor();
+    visor.innerHTML = `<div class="v-topo"><button class="redondo" data-visor="fechar" aria-label="Fechar">✕</button><div><b>Comparar</b></div></div>
+      <div class="v-par">${par.map(i => { const d = dia(i), t = idadeTxt(d); return `<figure><img alt="Foto de ${dataBR(d)}"><figcaption><b>${t ? t[0].toUpperCase() + t.slice(1) : dataBR(d)}</b><span>${[t && dataBR(d), pesoPerto(d)].filter(Boolean).join(' · ')}</span></figcaption></figure>`; }).join('')}</div>`;
+    visor.focus({ preventScroll: true });
+    const v = visor;
+    visor.querySelectorAll('figure img').forEach((img, k) => {
+      const id = par[k].id; if (urls.has(id)) img.src = urls.get(id);
+      imagem(id, 'g').catch(() => null).then(b => { if (b && visor === v && img.isConnected) { const u = URL.createObjectURL(b); img.onload = () => { if (img.src === u) URL.revokeObjectURL(u); }; img.src = u; } });
+    });
+  }
+
+  /* redesenha as telas que mostram fotos */
+  function redesenhar() {
+    renderFotos();
+    if (!carregou || !window.App) return;
+    if ($('#tab-livro').classList.contains('active')) renderLivro();
+    if ($('#tab-hoje').classList.contains('active')) renderHoje();
+  }
+  function renderFotos() {
     const tab = document.getElementById('tab-fotos'); if (!tab || !tab.classList.contains('active')) return;
     const its = visiveis(), pend = [...F.values()].filter(i => i.pend).length, nome = S.baby.name;
     const usado = its.reduce((s, i) => s + (i.data.sz || 0), 0);
@@ -220,15 +287,17 @@
     h += `<div class="card"><div class="row"><button class="btn" data-foto-add="galeria">Escolher fotos</button><button class="btn sec" data-foto-add="camera">Tirar foto</button></div>
       ${pend ? `<div class="sub" role="status">${pend === 1 ? '1 mudança esperando' : pend + ' mudanças esperando'} envio${erro ? ': ' + esc(erro) : db ? '…' : '. Entre na sua conta, na aba Bebê, para o outro celular receber.'}</div>` :
         erro ? `<div class="sub" role="status">⚠ ${esc(erro)}</div>` : ''}</div>`;
+    if (its.length) h += mesesHTML();
+    if (its.length > 1) h += `<div class="barra-c"><span class="sub" role="status">${escolhidas ? (escolhidas.length ? 'Toque na segunda foto' : 'Toque em duas fotos') : ''}</span><button class="chip${escolhidas ? ' on' : ''}" data-foto-comparar>${escolhidas ? 'Cancelar' : 'Comparar duas fotos'}</button></div>`;
     let g = null;
     for (const it of its) {
       const t = grupo(dia(it));
       if (t !== g) { h += `${g == null ? '' : '</div>'}<h2>${t}</h2><div class="grade-f">`; g = t; }
-      h += `<button class="foto" data-foto="${esc(it.id)}" aria-label="Foto de ${dataBR(dia(it))}${it.data.cap ? ': ' + esc(it.data.cap) : ''}">${miniHTML(it.id)}${it.pend ? '<i class="espera" title="Esperando envio">↑</i>' : ''}</button>`;
+      h += `<button class="foto${escolhidas && escolhidas.includes(it.id) ? ' sel' : ''}" data-foto="${esc(it.id)}"${escolhidas ? ` aria-pressed="${escolhidas.includes(it.id)}"` : ''} aria-label="Foto de ${dataBR(dia(it))}${it.data.cap ? ': ' + esc(it.data.cap) : ''}">${miniHTML(it.id)}${it.pend ? '<i class="espera" title="Esperando envio">↑</i>' : ''}</button>`;
     }
     h += g == null ? `<div class="card empty">Nenhuma foto ainda. Que tal começar pela de hoje?</div>` : '</div>';
     h += `<div class="note" style="margin-top:16px">${usado ? `Usando ${tamanho(usado)} de 1 GB${usado > COTA * .8 ? '. ⚠ O espaço gratuito está acabando' : ''}. ` : ''}O app guarda cópias reduzidas e sem a localização, só para quem tem login. Elas não substituem o iCloud ou o Google Fotos: guarde os originais lá. O backup do app não inclui as fotos.</div>`;
-    if (!forcar && h === ultimoHTML && tab.firstChild) return; // evita piscar as fotos quando nada mudou
+    if (h === ultimoHTML && tab.firstChild) return; // evita piscar as fotos quando nada mudou
     ultimoHTML = h; tab.innerHTML = h; ligarMinis(tab);
   }
 
@@ -251,23 +320,21 @@
         const data = { ...it.data, at: d + it.data.at.slice(10), cap: cap || undefined };
         if (JSON.stringify(data) !== JSON.stringify(it.data)) await guardar({ ...it, data, pend: true, rev: it.rev + 1 });
       }
-      renderFotos(); if (edicao) mostrar(edicao); toast('Salvo'); enviar();
+      redesenhar(); if (edicao) mostrar(edicao); toast('Salvo'); enviar();
     };
   }
   async function apagar(id) {
     if (!confirm('Apagar esta foto dos dois celulares? Não dá para desfazer.')) return;
     const it = F.get(id), v = visiveis(), i = v.findIndex(x => x.id === id), prox = v[i + 1] || v[i - 1];
     if (it) await guardar({ ...it, del: true, pend: true, rev: it.rev + 1 });
-    soltar(id); renderFotos(); toast('Foto apagada');
+    soltar(id); redesenhar(); toast('Foto apagada');
     prox ? mostrar(prox.id) : fechar();
     enviar();
   }
 
   /* ---------- tela cheia ---------- */
   let visor = null, atual = null, urlG = null, blobG = null, volta = null;
-  function mostrar(id) {
-    const v = visiveis(), i = v.findIndex(x => x.id === id); if (i < 0) return fechar();
-    const it = v[i], id2 = idadeTxt(dia(it));
+  function abrirVisor() {
     if (!visor) {
       volta = document.activeElement?.dataset?.foto;
       visor = document.createElement('div'); visor.className = 'visor'; visor.tabIndex = -1; visor.setAttribute('role', 'dialog'); visor.setAttribute('aria-modal', 'true'); visor.setAttribute('aria-label', 'Foto');
@@ -277,9 +344,15 @@
       visor.addEventListener('touchend', e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
         if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) passar(dx < 0 ? 1 : -1); });
     }
-    atual = id; blobG = null; if (urlG) URL.revokeObjectURL(urlG); urlG = null;
+    atual = blobG = null; if (urlG) URL.revokeObjectURL(urlG); urlG = null;
+  }
+  function mostrar(id) {
+    const v = visiveis(), i = v.findIndex(x => x.id === id); if (i < 0) return fechar();
+    const it = v[i], id2 = idadeTxt(dia(it)), n = it.data.mes ?? mesDe(dia(it));
+    abrirVisor(); atual = id;
     visor.innerHTML = `<div class="v-topo"><button class="redondo" data-visor="fechar" aria-label="Fechar">✕</button>
-        <div><b>${id2 ? id2[0].toUpperCase() + id2.slice(1) : dataBR(dia(it))}</b><span>${id2 ? dataBR(dia(it)) : ''}${it.data.by ? (id2 ? ' · ' : '') + 'por ' + esc(it.data.by) : ''}</span></div></div>
+        <div><b>${id2 ? id2[0].toUpperCase() + id2.slice(1) : dataBR(dia(it))}</b><span>${id2 ? dataBR(dia(it)) : ''}${it.data.by ? (id2 ? ' · ' : '') + 'por ' + esc(it.data.by) : ''}</span></div>
+        ${n == null ? '' : `<button class="v-mes" data-visor="mes" data-n="${n}" aria-pressed="${it.data.mes != null}">${it.data.mes != null ? '★' : '☆'} Foto do mês</button>`}</div>
       <div class="v-foto"><img alt="${esc(it.data.cap || 'Foto de ' + dataBR(dia(it)))}">
         ${i ? `<button class="redondo ant" data-visor="ant" aria-label="Foto mais nova">${ICO.voltar}</button>` : ''}${v[i + 1] ? `<button class="redondo prox" data-visor="prox" aria-label="Foto mais antiga">${ICO.avancar}</button>` : ''}</div>
       ${it.data.cap ? `<p>${esc(it.data.cap)}</p>` : ''}<div class="v-aviso" role="status"></div>
@@ -293,7 +366,7 @@
       blobG = b; urlG = URL.createObjectURL(b); img.src = urlG;
     });
   }
-  function passar(n) { const v = visiveis(), alvo = v[v.findIndex(x => x.id === atual) + n]; if (alvo) mostrar(alvo.id); }
+  function passar(n) { if (!atual) return; const v = visiveis(), alvo = v[v.findIndex(x => x.id === atual) + n]; if (alvo) mostrar(alvo.id); }
   function fechar() {
     if (!visor) return;
     visor.remove(); visor = atual = blobG = null; if (urlG) URL.revokeObjectURL(urlG); urlG = null;
@@ -309,18 +382,28 @@
   }
 
   /* ---------- eventos ---------- */
-  function escolher(camera) {
+  function escolher(camera, extra) {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.id = 'foto-file'; inp.className = 'hidden';
-    if (camera) inp.capture = 'environment'; else inp.multiple = true;
+    if (camera) inp.capture = 'environment'; else inp.multiple = !extra || extra.mes == null;
     document.getElementById('foto-file')?.remove(); document.body.append(inp); // o Safari pode descartar um campo fora da página
-    inp.onchange = () => { const fs = [...inp.files]; inp.remove(); if (fs.length) adicionar(fs); };
+    inp.onchange = () => { const fs = [...inp.files]; inp.remove(); if (fs.length) adicionar(fs, extra); };
     inp.click();
   }
   document.addEventListener('click', ev => {
-    const b = ev.target.closest('[data-foto-add], [data-foto], [data-visor]'); if (!b) return;
+    const b = ev.target.closest('[data-foto-add], [data-foto], [data-foto-mes], [data-foto-liv], [data-foto-depois], [data-foto-comparar], [data-visor]'); if (!b) return;
     const d = b.dataset;
     if (d.fotoAdd) return escolher(d.fotoAdd === 'camera');
+    if (d.fotoMes) return escolher(false, { mes: +d.fotoMes });
+    if (d.fotoLiv) { const i = lerLivro(d.fotoLiv) || {}; return escolher(false, { liv: d.fotoLiv, cap: i.oque, quando: i.data }); }
+    if (d.fotoDepois) { localStorage.setItem(AVISO, d.fotoDepois); return renderHoje(); }
+    if ('fotoComparar' in d) { escolhidas = escolhidas ? null : []; return renderFotos(); }
+    if (d.foto && escolhidas && b.closest('.grade-f')) {
+      escolhidas = escolhidas.includes(d.foto) ? escolhidas.filter(x => x !== d.foto) : [...escolhidas, d.foto];
+      return escolhidas.length === 2 ? comparar() : renderFotos();
+    }
     if (d.foto) return mostrar(d.foto);
+    if (d.visor === 'mes') { const id = atual, liga = F.get(id).data.mes == null;
+      return marcarMes(id, +d.n, liga).then(() => { redesenhar(); if (atual === id) mostrar(id); toast(liga ? 'Marcada como foto do mês: ' + (+d.n ? mesesTxt(+d.n) : 'recém-nascido') : 'Não é mais a foto do mês'); enviar(); }); }
     if (d.visor === 'fechar') return fechar();
     if (d.visor === 'ant') return passar(-1);
     if (d.visor === 'prox') return passar(1);
@@ -334,5 +417,5 @@
   });
 
   window.renderFotos = renderFotos;
-  window.Fotos = { sync, sair, dataExif, total: () => visiveis().length };
+  window.Fotos = { sync, sair, lembrete, doLivro, ligar: ligarMinis };
 })();

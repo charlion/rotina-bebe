@@ -301,7 +301,7 @@ function renderHoje() {
   h += `<div class="card quick">
     ${qbtn('peito-E', 'peito', 'Peito E')}${qbtn('peito-D', 'peito', 'Peito D')}
     ${qbtn('mamadeira', 'mamadeira', 'Mamadeira')}${qbtn('sono', 'sono', 'Sono')}${qbtn('fralda', 'fralda', 'Fralda')}</div>`;
-  h += alertCards();
+  h += alertCards() + Fotos.lembrete();
   const xixi = today.diapers.filter(d => d.kind !== 'coco').length, coco = today.diapers.filter(d => d.kind !== 'xixi').length;
   h += `<div class="stats">
     <div class="card stat"><span><i class="dot" style="background:var(--peito)"></i>Mamadas</span><b>${today.feeds}</b>
