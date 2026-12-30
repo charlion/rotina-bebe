@@ -40,7 +40,8 @@
     busy = true; const atrasada = Sync.atrasada();
     try { do { again = false; await pushPending(); await pull(); } while (again); lastErr = ''; meta.lastOk = Date.now(); saveMeta(); }
     catch (e) { lastErr = navigator.onLine ? (e.message || 'erro ao sincronizar') : 'sem internet; envio depois'; console.warn(e); }
-    busy = false; refreshBox(); if (atrasada && !Sync.atrasada()) App.render();
+    busy = false; refreshBox(); if (user && window.Fotos) Fotos.sync(db); // separado: erro nas fotos não atrapalha os registros
+    if (atrasada && !Sync.atrasada()) App.render();
   }
   async function pushPending() {
     const S = App.S, ids = [...(S.pending || [])];
@@ -180,6 +181,7 @@
       if (!channel) channel = db.channel('registros').on('postgres_changes', { event: '*', schema: 'public', table: 'registros' }, () => run()).subscribe();
     }
     if (!user && channel) { db.removeChannel(channel); channel = null; }
+    if (!user && window.Fotos) Fotos.sair();
     App.render();
   });
   db.auth.getSession().then(({ data }) => { if (!data.session && !sessionStorage.getItem('pediu-login')) { sessionStorage.setItem('pediu-login', '1'); loginSheet(); } });

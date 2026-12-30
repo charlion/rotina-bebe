@@ -146,7 +146,7 @@ function corpoLista(c) {
   return (its.length ? `<ul class="list">` + its.map(i => {
     const sub = [i.motivo, i.local, i.comp && valorTxt(i.comp, 'dec') + ' cm', i.pc && 'PC ' + valorTxt(i.pc, 'dec') + ' cm', i.orient, i.obs, i.prox && 'próxima em ' + dataBR(i.prox)].filter(Boolean).join(' · ');
     return `<li><button class="linha-l" data-livro-item="${esc(i.k)}"><span class="lb">${esc(i.oque || i.prof || c.titulo)}${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</span>
-      <span class="du">${i.data ? dataBR(i.data) : ''}</span></button></li>`; }).join('') + `</ul>` : `<div class="sub">${c.vazio}</div>`) +
+      <span class="du">${i.data ? dataBR(i.data) : ''}</span></button>${c.lista === 'pri' ? Fotos.doLivro(i.k) : ''}</li>`; }).join('') + `</ul>` : `<div class="sub">${c.vazio}</div>`) +
     `<button class="btn sec" data-livro-item="${c.lista}:">${c.novo}</button>`;
 }
 function corpoVacinas() {
@@ -172,7 +172,7 @@ function renderLivro() {
       ${ab ? `<div class="cap">${c.vacinas ? corpoVacinas() : c.lista ? corpoLista(c) : corpoCampos(c)}</div>` : ''}</div>`;
   }).join('');
   h += `<div class="note">Estes dados ficam só nos celulares da família e na conta de vocês, com login. O arquivo de backup também os inclui: guarde-o em lugar seguro.</div>`;
-  tab.innerHTML = h;
+  tab.innerHTML = h; Fotos.ligar(tab);
 }
 
 /* ---------- formulários ---------- */
