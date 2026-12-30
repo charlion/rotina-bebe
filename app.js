@@ -265,7 +265,7 @@ function alertCards() {
 
 /* ---------- telas ---------- */
 const $ = s => document.querySelector(s);
-function render() { applyTema(); renderHoje(); renderSemana(); renderHistorico(); renderPeso(); renderBebe(); renderLivro(); }
+function render() { applyTema(); renderHoje(); renderSemana(); renderHistorico(); renderPeso(); renderBebe(); renderLivro(); renderFotos(); }
 
 function renderHoje() {
   const now = Date.now(), today = dayStats(startOfDay(now));
@@ -388,6 +388,8 @@ function renderBebe() {
     <button class="btn" id="b-save">Salvar</button></div>`;
   h += `<button class="card abre-livro" data-tab="livro"><span class="ic">${ICO.livro}</span>
     <span class="lb"><b>${S.baby.name ? 'Livro do ' + esc(S.baby.name) : 'Livro do bebê'}</b><span class="sub">Nascimento, família, documentos, testes, vacinas, consultas e memórias</span></span>${ICO.avancar}</button>`;
+  h += `<button class="card abre-livro" data-tab="fotos"><span class="ic">${ICO.foto}</span>
+    <span class="lb"><b>${S.baby.name ? 'Fotos do ' + esc(S.baby.name) : 'Fotos do bebê'}</b><span class="sub">O crescimento mês a mês, só para a família</span></span>${ICO.avancar}</button>`;
   h += `<div class="card"><div class="sub">Peso</div><div class="row" style="align-items:end">
     <div><label>Peso (kg)</label><input id="p-kg" type="number" inputmode="decimal" step="0.01" placeholder="6,14"></div>
     <div><label>Data</label><input id="p-date" type="date" value="${toLocalInput(Date.now()).slice(0, 10)}"></div></div>
@@ -496,9 +498,9 @@ function exportCSV() {
 document.addEventListener('click', ev => {
   const el = ev.target.closest('button, li[data-edit]'); if (!el) return;
   if (el.dataset.tab) {
-    document.querySelectorAll('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === (el.dataset.tab === 'livro' ? 'bebe' : el.dataset.tab)));
+    document.querySelectorAll('.tabbar [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === (['livro', 'fotos'].includes(el.dataset.tab) ? 'bebe' : el.dataset.tab)));
     document.querySelectorAll('.tab').forEach(s => s.classList.toggle('active', s.id === 'tab-' + el.dataset.tab));
-    renderHistorico(); renderLivro(); window.scrollTo(0, 0); return;
+    renderHistorico(); renderLivro(); renderFotos(); window.scrollTo(0, 0); return;
   }
   if (el.dataset.sem) { semAtras = Math.max(0, semAtras + +el.dataset.sem); return renderSemana(); }
   if (el.dataset.aviso) {
